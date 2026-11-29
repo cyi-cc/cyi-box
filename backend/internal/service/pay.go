@@ -325,7 +325,7 @@ func (s *PaySvc) TestPay(d dto.PayTestPayDto) (dto.PayTestPayView, error) {
 		return dto.PayTestPayView{}, fun.Error(4001, "金额非法（0-2000 元）")
 	}
 	order, err := createPayOrder(s.Store, s.Up, createPayOrderIn{
-		Channel: "wxpay", Subject: "测试支付", Money: money,
+		Channel: "alipay", Subject: "测试支付", Money: money,
 	})
 	if err != nil {
 		return dto.PayTestPayView{}, fun.Error(5000, err.Error())
