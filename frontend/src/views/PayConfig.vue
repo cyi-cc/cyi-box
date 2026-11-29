@@ -121,6 +121,7 @@ async function testPay() {
       }
       payModal.value = true
       watchOrder(r.data.tradeNo)
+      startQRRefresh(r.data.tradeNo)
     } else {
       message.error(r.msg || '下单失败')
     }
@@ -131,13 +132,38 @@ async function testPay() {
 
 // SSE：订单状态推送，断流自动重连；流不可用（旧缓存/异常）时降级 3s 轮询
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let qrTimer: ReturnType<typeof setInterval> | null = null
 function stopPoll() {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
+}
+function stopQRRefresh() {
+  if (qrTimer) { clearInterval(qrTimer); qrTimer = null }
+}
+
+async function refreshPayQR(tradeNo: string) {
+  if (!payModal.value || !payOrder.value || payOrder.value.tradeNo !== tradeNo || payOrder.value.status !== 0 || payOrder.value.channel !== 'alipay') return
+  try {
+    const resp = await fetch('/api/cashier-qrcode?trade_no=' + encodeURIComponent(tradeNo))
+    const d = await resp.json()
+    if (d.code === 1 && d.qrcode) {
+      payQrImg.value = await QRCode.toDataURL(d.qrcode, { width: 220, margin: 1 })
+    }
+  } catch {
+    // 刷新失败保留旧码，下一次定时再试
+  }
+}
+
+function startQRRefresh(tradeNo: string) {
+  stopQRRefresh()
+  if (!payOrder.value || payOrder.value.channel !== 'alipay') return
+  void refreshPayQR(tradeNo)
+  qrTimer = setInterval(() => { void refreshPayQR(tradeNo) }, 60000)
 }
 
 async function applyStatus(tradeNo: string, status: number) {
   if (!payOrder.value || payOrder.value.tradeNo !== tradeNo) return
   payOrder.value.status = status
+  if (status !== 0) stopQRRefresh()
   if (status === 1) {
     const d = await client.paySvc.cashierInfo({ tradeNo })
     if (d.data?.cards) payCards.value = d.data.cards
@@ -183,10 +209,11 @@ function closePayModal() {
   payAbort?.abort()
   payAbort = null
   stopPoll()
+  stopQRRefresh()
   void loadStatus() // 顺带刷新库存显示
 }
 
-onUnmounted(() => { payAbort?.abort(); stopPoll() })
+onUnmounted(() => { payAbort?.abort(); stopPoll(); stopQRRefresh() })
 
 function fen2yuan(fen: number): string { return (fen / 100).toFixed(2) }
 </script>

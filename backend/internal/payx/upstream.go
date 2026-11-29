@@ -36,6 +36,12 @@ type envelope struct {
 	Data json.RawMessage `json:"data"`
 }
 
+type alipayQRMeta struct {
+	RenewalURL string
+	Referer    string
+	At         int64
+}
+
 // Client 上游平台客户端（fun.Wired 单例）。
 type Client struct {
 	base    string
@@ -51,6 +57,7 @@ type Client struct {
 	channels     []Channel
 	channelsAt   int64
 	channelsShop string
+	qrMeta       map[string]alipayQRMeta
 
 	// 库存维护锁：确保同一时刻只有一个补库存流程（全程带锁）。
 	stockMu  sync.Mutex
@@ -573,8 +580,9 @@ func (c *Client) FetchQRCode(ctx context.Context, tradeNo string) (string, error
 				action = baseURL.ResolveReference(u).String()
 			}
 		}
-		if qr, qrErr := fetchAlipayQRCode(ctx, cli, action, form, ua); qrErr == nil && qr != "" {
-			return qr, nil
+		if detail, qrErr := fetchAlipayQRCode(ctx, cli, action, form, ua); qrErr == nil && detail.Code != "" {
+			c.rememberAlipayQR(tradeNo, detail)
+			return detail.Code, nil
 		}
 	}
 	if strings.HasPrefix(resp.Request.URL.Path, "/payApi/") {
@@ -583,12 +591,52 @@ func (c *Client) FetchQRCode(ctx context.Context, tradeNo string) (string, error
 	return "", fmt.Errorf("收银台页面未找到二维码")
 }
 
+type alipayQR struct {
+	Code       string
+	RenewalURL string
+	Referer    string
+}
+
+func (c *Client) rememberAlipayQR(tradeNo string, detail alipayQR) {
+	if detail.RenewalURL == "" {
+		return
+	}
+	c.mu.Lock()
+	if c.qrMeta == nil {
+		c.qrMeta = map[string]alipayQRMeta{}
+	}
+	c.qrMeta[tradeNo] = alipayQRMeta{RenewalURL: detail.RenewalURL, Referer: detail.Referer, At: time.Now().Unix()}
+	for k, v := range c.qrMeta {
+		if time.Now().Unix()-v.At > 3600 {
+			delete(c.qrMeta, k)
+		}
+	}
+	c.mu.Unlock()
+}
+
+// RefreshQRCode 优先走支付宝收银页自身的续码接口；会话失效后再完整重取上游收银台。
+func (c *Client) RefreshQRCode(ctx context.Context, tradeNo string) (string, error) {
+	ua := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+	c.mu.Lock()
+	meta, ok := c.qrMeta[tradeNo]
+	c.mu.Unlock()
+	if ok && time.Now().Unix()-meta.At < 1800 {
+		cli := &http.Client{Timeout: 30 * time.Second}
+		if qr, err := requestAlipayQRRenewal(ctx, cli, meta.RenewalURL, meta.Referer, ua); err == nil && qr != "" {
+			c.rememberAlipayQR(tradeNo, alipayQR{Code: qr, RenewalURL: meta.RenewalURL, Referer: meta.Referer})
+			return qr, nil
+		}
+	}
+	return c.FetchQRCode(ctx, tradeNo)
+}
+
 var (
 	genQrStrRe   = regexp.MustCompile(`generateQrcode\.html\?str=([^"'&\s]+)`)
 	formActionRe = regexp.MustCompile(`(?is)<form\b[^>]*\baction\s*=\s*["']([^"']+)`)
 	inputTagRe   = regexp.MustCompile(`(?is)<input\b[^>]*>`)
 	htmlAttrRe   = regexp.MustCompile(`(?is)([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 	qrAlipayRe   = regexp.MustCompile(`https://qr\.alipay\.com/[A-Za-z0-9]+`)
+	mobileQrRe   = regexp.MustCompile(`mobilecodec\.alipay\.com/show\.htm\?code=([A-Za-z0-9]+)`)
 )
 
 // parseAlipayForm 解析 catfk 支付宝收银页的自动提交表单。
@@ -628,40 +676,116 @@ func htmlAttrs(tag string) map[string]string {
 }
 
 // fetchAlipayQRCode 提交支付宝网关表单并从收银页提取二维码 URL。
-func fetchAlipayQRCode(ctx context.Context, cli *http.Client, action string, form url.Values, ua string) (string, error) {
+func fetchAlipayQRCode(ctx context.Context, cli *http.Client, action string, form url.Values, ua string) (alipayQR, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, action, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", err
+		return alipayQR{}, err
 	}
 	req.Header.Set("User-Agent", ua)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := cli.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("收银台跳转失败: %w", err)
+		return alipayQR{}, fmt.Errorf("收银台跳转失败: %w", err)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	resp.Body.Close()
 	if err != nil {
-		return "", err
+		return alipayQR{}, err
+	}
+	out := alipayQR{RenewalURL: extractInputValue(body, "qrRenewalURL")}
+	if resp.Request != nil && resp.Request.URL != nil {
+		out.Referer = resp.Request.URL.String()
 	}
 	if qr := extractQRCodeInput(body); qr != "" {
-		return qr, nil
+		out.Code = qr
+		return out, nil
 	}
 	if m := qrAlipayRe.FindSubmatch(body); len(m) == 1 {
-		return string(m[0]), nil
+		out.Code = string(m[0])
+		return out, nil
 	}
-	return "", fmt.Errorf("支付宝收银页未找到二维码")
+	if qr, renewErr := renewAlipayQRCode(ctx, cli, body, out.Referer, ua); renewErr == nil && qr != "" {
+		out.Code = qr
+		return out, nil
+	}
+	if qr := extractMobileQRCode(body); qr != "" {
+		out.Code = qr
+		return out, nil
+	}
+	return alipayQR{}, fmt.Errorf("支付宝收银页未找到二维码")
 }
 
 // extractQRCodeInput 从 HTML input[name=qrCode] 中提取 value（属性顺序不敏感）。
 func extractQRCodeInput(body []byte) string {
+	return extractInputValue(body, "qrCode")
+}
+
+func extractInputValue(body []byte, name string) string {
 	for _, tag := range inputTagRe.FindAll(body, -1) {
 		attrs := htmlAttrs(string(tag))
-		if strings.EqualFold(attrs["name"], "qrCode") && attrs["value"] != "" {
+		if strings.EqualFold(attrs["name"], name) && attrs["value"] != "" {
 			return attrs["value"]
 		}
 	}
 	return ""
+}
+
+// extractMobileQRCode 用支付宝二维码图片地址里的 code 还原扫码内容。
+func extractMobileQRCode(body []byte) string {
+	if m := mobileQrRe.FindSubmatch(body); len(m) == 2 {
+		return "https://qr.alipay.com/" + string(m[1])
+	}
+	return ""
+}
+
+// renewAlipayQRCode 收银页未直接嵌入 qrCode 时，调页面暴露的续码接口取新码。
+func renewAlipayQRCode(ctx context.Context, cli *http.Client, body []byte, referer, ua string) (string, error) {
+	renewalURL := extractInputValue(body, "qrRenewalURL")
+	if renewalURL == "" {
+		return "", fmt.Errorf("支付宝收银页未找到续码地址")
+	}
+	return requestAlipayQRRenewal(ctx, cli, renewalURL, referer, ua)
+}
+
+func requestAlipayQRRenewal(ctx context.Context, cli *http.Client, renewalURL, referer, ua string) (string, error) {
+	if u, err := url.Parse(renewalURL); err == nil && !u.IsAbs() && referer != "" {
+		if baseURL, baseErr := url.Parse(referer); baseErr == nil {
+			renewalURL = baseURL.ResolveReference(u).String()
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, renewalURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", ua)
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	if referer != "" {
+		req.Header.Set("Referer", referer)
+	}
+	resp, err := cli.Do(req)
+	if err != nil {
+		return "", err
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		QRCode   string `json:"qrCode"`
+		QRImgURL string `json:"qrImgUrl"`
+		Succ     bool   `json:"succ"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || !out.Succ {
+		return "", fmt.Errorf("支付宝续码失败")
+	}
+	if out.QRCode != "" {
+		return out.QRCode, nil
+	}
+	if qr := extractMobileQRCode([]byte(out.QRImgURL)); qr != "" {
+		return qr, nil
+	}
+	return "", fmt.Errorf("支付宝续码未返回二维码")
 }
 
 // urlUnescapeMulti 多重 URL 解码（上游收银页 str 参数被编码了多次）。

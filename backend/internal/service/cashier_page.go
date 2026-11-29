@@ -8,11 +8,14 @@ import (
 	"encoding/base64"
 	"html/template"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/cyi-cc/fun"
 	"github.com/skip2/go-qrcode"
 
 	"github.com/cyi-cc/cyi-box/backend/internal/db"
+	"github.com/cyi-cc/cyi-box/backend/internal/payx"
 	"github.com/cyi-cc/cyi-box/backend/internal/store"
 )
 
@@ -66,7 +69,8 @@ svg{display:block}
 
   <div id="wait" class="qr-area"{{if ne .Status 0}} style="display:none"{{end}}>
     <div class="qr-frame">
-      {{if .QRDataURL}}<img src="{{.QRDataURL}}" alt="{{.ChannelName}}扫码">{{else}}<div class="qr-empty">二维码生成失败，请刷新重试</div>{{end}}
+      <img id="qrimg" src="{{.QRDataURL}}" alt="{{.ChannelName}}扫码"{{if not .QRDataURL}} style="display:none"{{end}}>
+      <div id="qrempty" class="qr-empty"{{if .QRDataURL}} style="display:none"{{end}}>二维码生成失败，请刷新重试</div>
       <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
     </div>
     <div class="tip"><span class="badge" style="background:{{.ChannelColor}}">{{.ChannelBadge}}</span>打开<b>{{.ChannelName}}</b>扫一扫完成付款</div>
@@ -88,6 +92,37 @@ svg{display:block}
 var TRADE_NO = {{.TradeNo}};
 var EXPIRED = {{.ExpiredAt}};
 var STATUS = {{.Status}};
+var CHANNEL = {{.Channel}};
+var qrTimer = null;
+
+function refreshQR() {
+  fetch('/api/cashier-qrcode?trade_no=' + encodeURIComponent(TRADE_NO))
+    .then(function (r) { return r.json() })
+    .then(function (d) {
+      if (d.code !== 1 || !d.qr_image) return;
+      var img = document.getElementById('qrimg');
+      var empty = document.getElementById('qrempty');
+      if (img) {
+        img.src = d.qr_image;
+        img.style.display = 'block';
+      }
+      if (empty) empty.style.display = 'none';
+    })
+    .catch(function () {});
+}
+
+function startQRRefresh() {
+  if (STATUS !== 0 || CHANNEL !== 'alipay') return;
+  refreshQR();
+  qrTimer = setInterval(refreshQR, 60000);
+}
+
+function stopQRRefresh() {
+  if (qrTimer) {
+    clearInterval(qrTimer);
+    qrTimer = null;
+  }
+}
 
 function setState(s) {
   document.getElementById('wait').style.display = s === 0 ? 'flex' : 'none';
@@ -107,9 +142,11 @@ function poll() {
           setTimeout(function () { location.href = d.return_url }, 1200);
         }
         clearInterval(timer);
+        stopQRRefresh();
       } else if (s === 3) {
         setState(3);
         clearInterval(timer);
+        stopQRRefresh();
       }
     })
     .catch(function () {});
@@ -117,6 +154,7 @@ function poll() {
 if (STATUS === 0) {
   timer = setInterval(poll, 2500);
   poll();
+  startQRRefresh();
 }
 function tick() {
   var left = Math.max(0, EXPIRED - Math.floor(Date.now() / 1000));
@@ -140,6 +178,7 @@ type cashierPageData struct {
 	QRDataURL    template.URL // template.URL 豁免 html/template 对 data: URL 的过滤
 	ExpiredAt    int64
 	Status       int64
+	Channel      string
 	ChannelName  string
 	ChannelBadge string
 	ChannelColor string
@@ -164,15 +203,12 @@ func renderCashier(c *fun.RouteCtx, o db.PayOrder) error {
 		Money:        fenToYuan(o.Money),
 		ExpiredAt:    o.ExpiredAt,
 		Status:       o.Status,
+		Channel:      o.Channel,
 		ChannelName:  chName,
 		ChannelBadge: chBadge,
 		ChannelColor: chColor,
 	}
-	if o.Qrcode != "" {
-		if png, err := qrcode.Encode(o.Qrcode, qrcode.Medium, 256); err == nil {
-			d.QRDataURL = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png))
-		}
-	}
+	d.QRDataURL = qrDataURL(o.Qrcode)
 	var buf bytes.Buffer
 	if err := cashierTmpl.Execute(&buf, d); err != nil {
 		return err
@@ -180,6 +216,76 @@ func renderCashier(c *fun.RouteCtx, o db.PayOrder) error {
 	c.RequestCtx.Response.Header.Set("Content-Type", "text/html; charset=utf-8")
 	c.RequestCtx.SetBody(buf.Bytes())
 	return nil
+}
+
+func qrDataURL(qr string) template.URL {
+	if qr == "" {
+		return ""
+	}
+	png, err := qrcode.Encode(qr, qrcode.Medium, 256)
+	if err != nil {
+		return ""
+	}
+	return template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png))
+}
+
+var cashierQRRefresh = struct {
+	sync.Mutex
+	at map[string]int64
+}{at: map[string]int64{}}
+
+// PayCashierQRHandler GET /cashier-qrcode?trade_no=：给收银台提供可刷新的二维码。
+// 支付宝电脑收款二维码约 99 秒过期，不能只在下单时静态提取一次。
+func PayCashierQRHandler(st *store.Store, up *payx.Client) fun.RouteHandler {
+	return func(c *fun.RouteCtx) error {
+		tradeNo := strings.TrimSpace(c.Param("trade_no"))
+		o, err := st.Q().GetPayOrderByTradeNo(context.Background(), tradeNo)
+		if err != nil {
+			return epayJSON(c, map[string]any{"code": 0, "msg": "订单不存在"})
+		}
+		lazyCloseExpired(st, &o)
+		now := time.Now().Unix()
+		if o.Status != payStatusPending {
+			cashierQRRefresh.Lock()
+			delete(cashierQRRefresh.at, o.UpstreamTradeNo)
+			cashierQRRefresh.Unlock()
+			return epayJSON(c, map[string]any{"code": 0, "msg": "订单已结束"})
+		}
+		if o.UpstreamTradeNo == "" {
+			return epayJSON(c, map[string]any{"code": 0, "msg": "上游订单未就绪"})
+		}
+
+		qr := o.Qrcode
+		cashierQRRefresh.Lock()
+		lastFetch := cashierQRRefresh.at[o.UpstreamTradeNo]
+		for k, at := range cashierQRRefresh.at {
+			if now-at > 3600 {
+				delete(cashierQRRefresh.at, k)
+			}
+		}
+		cashierQRRefresh.Unlock()
+		if lastFetch == 0 {
+			lastFetch = o.CreatedAt
+		}
+		needFetch := qr == "" || (o.Channel == "alipay" && now-lastFetch >= 45)
+		if needFetch {
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			fresh, fetchErr := up.RefreshQRCode(ctx, o.UpstreamTradeNo)
+			cancel()
+			if fetchErr == nil && fresh != "" {
+				qr = fresh
+				_ = st.Q().SetPayOrderQrcode(context.Background(), db.SetPayOrderQrcodeParams{Qrcode: qr, ID: o.ID})
+				cashierQRRefresh.Lock()
+				cashierQRRefresh.at[o.UpstreamTradeNo] = now
+				cashierQRRefresh.Unlock()
+			}
+		}
+		img := qrDataURL(qr)
+		if qr == "" || img == "" {
+			return epayJSON(c, map[string]any{"code": 0, "msg": "二维码生成失败"})
+		}
+		return epayJSON(c, map[string]any{"code": 1, "qrcode": qr, "qr_image": string(img), "channel": o.Channel})
+	}
 }
 
 // PayCashierPageHandler GET /cashier.php?trade_no=：收银台页渲染

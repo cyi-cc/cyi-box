@@ -21,13 +21,39 @@ const now = ref(Math.floor(Date.now() / 1000))
 const abort = new AbortController()
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let clockTimer: ReturnType<typeof setInterval> | null = null
+let qrTimer: ReturnType<typeof setInterval> | null = null
 function stopPoll() {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
+}
+function stopQRRefresh() {
+  if (qrTimer) { clearInterval(qrTimer); qrTimer = null }
+}
+
+async function refreshQR() {
+  if (!info.value || info.value.status !== 0 || info.value.channel !== 'alipay') return
+  try {
+    const resp = await fetch('/api/cashier-qrcode?trade_no=' + encodeURIComponent(tradeNo))
+    const d = await resp.json()
+    if (d.code === 1 && d.qrcode) {
+      info.value.qrcode = d.qrcode
+      qrDataUrl.value = await QRCode.toDataURL(d.qrcode, { width: 240, margin: 1 })
+    }
+  } catch {
+    // 刷新失败保留旧码，下一次定时再试
+  }
+}
+
+function startQRRefresh() {
+  stopQRRefresh()
+  if (!info.value || info.value.status !== 0 || info.value.channel !== 'alipay') return
+  void refreshQR()
+  qrTimer = setInterval(() => { void refreshQR() }, 60000)
 }
 
 async function applyStatus(status: number, returnUrl?: string) {
   if (!info.value) return
   info.value.status = status
+  if (status !== 0) stopQRRefresh()
   if (status === 1) {
     const d = await client.paySvc.cashierInfo({ tradeNo })
     if (d.data) info.value.cards = d.data.cards
@@ -72,6 +98,7 @@ async function load() {
   if (r.data.qrcode) {
     qrDataUrl.value = await QRCode.toDataURL(r.data.qrcode, { width: 240, margin: 1 })
   }
+  startQRRefresh()
   // SSE 推送订单状态（终态自动关闭流）；断流重连，流不可用时降级轮询
   if (info.value.status === 0) {
     try {
@@ -94,7 +121,7 @@ onMounted(() => {
   load()
   clockTimer = setInterval(() => { now.value = Math.floor(Date.now() / 1000) }, 1000)
 })
-onUnmounted(() => { abort.abort(); stopPoll(); if (clockTimer) clearInterval(clockTimer) })
+onUnmounted(() => { abort.abort(); stopPoll(); stopQRRefresh(); if (clockTimer) clearInterval(clockTimer) })
 
 function fen2yuan(fen: number): string { return (fen / 100).toFixed(2) }
 </script>

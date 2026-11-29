@@ -106,6 +106,8 @@ func main() {
 		f.BindRoute("GET", "/cashier.php", service.PayCashierPageHandler(st)),
 		f.BindRoute("GET", "/cashier-status", service.PayCashierStatusHandler(st)),
 		f.BindRoute("GET", "/api/cashier-status", service.PayCashierStatusHandler(st)),
+		f.BindRoute("GET", "/cashier-qrcode", service.PayCashierQRHandler(st, up)),
+		f.BindRoute("GET", "/api/cashier-qrcode", service.PayCashierQRHandler(st, up)),
 		f.BindRoute("GET", "/healthz", func(c *fun.RouteCtx) error {
 			c.RequestCtx.WriteString("ok")
 			return nil

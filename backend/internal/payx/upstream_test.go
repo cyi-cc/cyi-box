@@ -131,6 +131,91 @@ func TestFetchQRCodeGenericCashier(t *testing.T) {
 	}
 }
 
+func TestFetchQRCodeAlipayRenewalFallback(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/shopApi/Pay/payment":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form action='` + srv.URL + `/alipay/gateway' method='POST'>` +
+				`<input type='hidden' name='method' value='alipay.trade.page.pay'/></form>`))
+		case "/alipay/gateway":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<input name="qrRenewalURL" type="hidden" value="` + srv.URL + `/standard/renewQRCode.json?payOrderId=p1" />` +
+				`<input name="qrImgUrl" type="hidden" value="https://mobilecodec.alipay.com/show.htm?code=upx0fallbackimg" />`))
+		case "/standard/renewQRCode.json":
+			if r.Header.Get("Referer") == "" {
+				t.Errorf("renewal request missing Referer")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"qrCode":"https://qr.alipay.com/upx0renewed","succ":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := &Client{base: srv.URL, httpCli: srv.Client()}
+
+	qr, err := c.FetchQRCode(context.Background(), "CAT-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if qr != "https://qr.alipay.com/upx0renewed" {
+		t.Fatalf("qr = %q, want renewal qr", qr)
+	}
+}
+
+func TestExtractQRCodeFromMobileCodecFallback(t *testing.T) {
+	body := []byte(`<input name="qrImgUrl" type="hidden" value="https://mobilecodec.alipay.com/show.htm?code=upx0imgcode" />`)
+	if qr := extractMobileQRCode(body); qr != "https://qr.alipay.com/upx0imgcode" {
+		t.Fatalf("qr = %q", qr)
+	}
+}
+
+func TestRefreshQRCodeUsesStoredRenewalEndpoint(t *testing.T) {
+	var srv *httptest.Server
+	var paymentHits, renewalHits int
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/shopApi/Pay/payment":
+			paymentHits++
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<form action='` + srv.URL + `/alipay/gateway' method='POST'>` +
+				`<input type='hidden' name='method' value='alipay.trade.page.pay'/></form>`))
+		case "/alipay/gateway":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<input name="qrCode" type="hidden" value="https://qr.alipay.com/upx0initial" />` +
+				`<input name="qrRenewalURL" type="hidden" value="` + srv.URL + `/standard/renewQRCode.json?payOrderId=p1" />`))
+		case "/standard/renewQRCode.json":
+			renewalHits++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"qrCode":"https://qr.alipay.com/upx0renewed","succ":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := &Client{base: srv.URL, httpCli: srv.Client()}
+
+	qr, err := c.FetchQRCode(context.Background(), "CAT-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if qr != "https://qr.alipay.com/upx0initial" {
+		t.Fatalf("initial qr = %q", qr)
+	}
+	qr, err = c.RefreshQRCode(context.Background(), "CAT-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if qr != "https://qr.alipay.com/upx0renewed" {
+		t.Fatalf("renewed qr = %q", qr)
+	}
+	if paymentHits != 1 || renewalHits != 1 {
+		t.Fatalf("paymentHits=%d renewalHits=%d, want 1/1", paymentHits, renewalHits)
+	}
+}
+
 func TestMerchantOrderInfoParsesCardsAndToleratesResponseShape(t *testing.T) {
 	authed := true
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
