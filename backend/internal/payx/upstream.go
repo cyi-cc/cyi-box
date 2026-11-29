@@ -589,10 +589,7 @@ func (c *Client) FetchQRCode(ctx context.Context, tradeNo string) (string, error
 			return "", qrErr
 		}
 	}
-	if strings.HasPrefix(resp.Request.URL.Path, "/payApi/") {
-		return resp.Request.URL.String(), nil
-	}
-	return "", fmt.Errorf("收银台页面未找到二维码")
+	return "", fmt.Errorf("收银台页面未找到直连支付二维码")
 }
 
 type alipayQR struct {

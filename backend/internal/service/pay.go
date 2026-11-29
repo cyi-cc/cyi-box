@@ -644,7 +644,10 @@ func placeUpstream(st *store.Store, up *payx.Client, o *db.PayOrder, goodsID int
 		_ = st.Q().SetPayOrderQrcode(ctx, db.SetPayOrderQrcodeParams{Qrcode: qr, ID: o.ID})
 		o.Qrcode = qr
 	} else if qrErr != nil {
-		log.Printf("[pay] 订单 %s 取二维码失败: %v（payurl 仍可用）", o.TradeNo, qrErr)
+		log.Printf("[pay] 订单 %s 取二维码失败: %v", o.TradeNo, qrErr)
+		if o.Channel == "alipay" {
+			return fmt.Errorf("支付宝直连二维码获取失败：%v", qrErr)
+		}
 	}
 	return nil
 }
