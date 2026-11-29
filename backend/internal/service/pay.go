@@ -666,6 +666,14 @@ func createPayOrder(st *store.Store, up *payx.Client, in createPayOrderIn) (db.P
 		case exist.Status != payStatusPending || (exist.ExpiredAt > 0 && exist.ExpiredAt < now):
 			return db.PayOrder{}, fmt.Errorf("订单已关闭，请更换订单号")
 		default:
+			if in.NeedQR && exist.Qrcode == "" && exist.UpstreamTradeNo != "" {
+				if qr, qrErr := up.FetchQRCode(context.Background(), exist.UpstreamTradeNo); qrErr == nil && qr != "" {
+					_ = st.Q().SetPayOrderQrcode(context.Background(), db.SetPayOrderQrcodeParams{Qrcode: qr, ID: exist.ID})
+					exist.Qrcode = qr
+				} else if qrErr != nil && exist.Channel == "alipay" {
+					return db.PayOrder{}, fmt.Errorf("支付宝直连二维码获取失败：%v", qrErr)
+				}
+			}
 			return exist, nil
 		}
 	}
@@ -756,23 +764,10 @@ func epayChannel(ch payx.Channel) string {
 	return "wxpay"
 }
 
-// placeUnderLock 持锁执行：库存不足先补齐（补到 max(10w, 当前+需求)）再下单。
+// placeUnderLock 持锁下单；上游库存不足时补到 10w 后重试。
+// 不预先查库存：CreateOrder 本身会原子拒绝超卖，预查只会白付一次慢代理往返。
 func placeUnderLock(ctx context.Context, up *payx.Client, goodsID int64, goodsKey string, quantity, channelID int64, contact, queryPwd string) (payx.PayOrderResult, error) {
 	target := payTargetFen / payUnitFen
-	_, _, stock, err := up.GoodsInfo(ctx, goodsID)
-	if err != nil {
-		return payx.PayOrderResult{}, fmt.Errorf("上游库存查询失败：%v", err)
-	}
-	if stock < quantity {
-		goal := target
-		if stock+quantity > goal {
-			goal = stock + quantity
-		}
-		log.Printf("[pay] 库存 %d 不足订单需求 %d，补到 %d", stock, quantity, goal)
-		if _, err := up.EnsureStock(ctx, goodsID, goal); err != nil {
-			return payx.PayOrderResult{}, fmt.Errorf("上游库存补充失败：%v", err)
-		}
-	}
 	res, err := up.CreateOrder(ctx, goodsKey, quantity, channelID, contact, queryPwd)
 	if err != nil && strings.Contains(err.Error(), "库存") {
 		if _, serr := up.EnsureStock(ctx, goodsID, target+quantity); serr != nil {

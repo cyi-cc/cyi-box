@@ -99,6 +99,14 @@ func (c *Client) newHTTPClient(jar http.CookieJar) *http.Client {
 	}}}
 }
 
+// newDirectHTTPClient 支付宝官方收银台/续码请求直连。需要穿透限频的是 catfk，
+// 支付宝本身不走住宅代理，否则一次抓码会把两个慢代理往返串起来。
+func (c *Client) newDirectHTTPClient(jar http.CookieJar) *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil
+	return &http.Client{Timeout: 30 * time.Second, Jar: jar, Transport: tr}
+}
+
 // SetProxy 设置上游 socks5/http 代理；host 为空表示直连。
 func (c *Client) SetProxy(host, port, username, password string) error {
 	host = strings.TrimSpace(host)
@@ -603,6 +611,7 @@ func (c *Client) CreateOrder(ctx context.Context, goodsKey string, quantity, cha
 func (c *Client) FetchQRCode(ctx context.Context, tradeNo string) (string, error) {
 	jar, _ := cookiejar.New(nil)
 	cli := c.newHTTPClient(jar)
+	alipayCli := c.newDirectHTTPClient(jar)
 	ua := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
@@ -631,7 +640,7 @@ func (c *Client) FetchQRCode(ctx context.Context, tradeNo string) (string, error
 				action = baseURL.ResolveReference(u).String()
 			}
 		}
-		if detail, qrErr := fetchAlipayQRCode(ctx, cli, action, form, ua); qrErr == nil && detail.Code != "" {
+		if detail, qrErr := fetchAlipayQRCode(ctx, alipayCli, action, form, ua); qrErr == nil && detail.Code != "" {
 			c.rememberAlipayQR(tradeNo, detail)
 			return detail.Code, nil
 		} else if qrErr != nil {
@@ -684,7 +693,7 @@ func (c *Client) RefreshQRCodeDetails(ctx context.Context, tradeNo string) (QRCo
 	meta, ok := c.qrMeta[tradeNo]
 	c.mu.Unlock()
 	if ok && time.Now().Unix()-meta.At < 1800 {
-		cli := c.newHTTPClient(nil)
+		cli := c.newDirectHTTPClient(nil)
 		if detail, err := requestAlipayQRRenewal(ctx, cli, meta.RenewalURL, meta.Referer, ua); err == nil && detail.Code != "" {
 			detail.RenewalURL = meta.RenewalURL
 			detail.Referer = meta.Referer

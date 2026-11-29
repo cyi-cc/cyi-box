@@ -15,7 +15,7 @@ import (
 // paySubmitHandler GET/POST /submit.php：验签建单后 302 到支付收银台（PRG，刷新安全）。
 func PaySubmitHandler(st *store.Store, up *payx.Client) fun.RouteHandler {
 	return func(c *fun.RouteCtx) error {
-		order, err := epayCreateOrder(c, st, up)
+		order, err := epayCreateOrder(c, st, up, false)
 		if err != nil {
 			return epayFail(c, err)
 		}
@@ -25,10 +25,10 @@ func PaySubmitHandler(st *store.Store, up *payx.Client) fun.RouteHandler {
 }
 
 // payMapiHandler GET/POST /mapi.php：验签建单。
-// 按易支付 V1 默认只返回收银台 payurl；rawurl=1 是扩展参数，才改返二维码内容 qrcode。
+// 按易支付 V1 默认只返回二维码内容 qrcode；jump=1 是扩展参数，才改返收银台 payurl。
 func PayMapiHandler(st *store.Store, up *payx.Client) fun.RouteHandler {
 	return func(c *fun.RouteCtx) error {
-		order, err := epayCreateOrder(c, st, up)
+		order, err := epayCreateOrder(c, st, up, strings.TrimSpace(c.Param("jump")) != "1")
 		if err != nil {
 			return epayFail(c, err)
 		}
@@ -40,7 +40,7 @@ func PayMapiHandler(st *store.Store, up *payx.Client) fun.RouteHandler {
 			"name":         order.Subject,
 			"money":        fenToYuan(order.Money),
 		}
-		if strings.TrimSpace(c.Param("rawurl")) == "1" && order.Qrcode != "" {
+		if order.Qrcode != "" && strings.TrimSpace(c.Param("jump")) != "1" {
 			resp["qrcode"] = order.Qrcode
 		} else {
 			resp["payurl"] = orderJumpURL(c, order)
@@ -115,7 +115,7 @@ type epayOrderResult struct {
 }
 
 // epayCreateOrder submit/mapi 共用下单逻辑：参数校验 → 验签 → 幂等建单。
-func epayCreateOrder(c *fun.RouteCtx, st *store.Store, up *payx.Client) (epayOrderResult, error) {
+func epayCreateOrder(c *fun.RouteCtx, st *store.Store, up *payx.Client, needQR bool) (epayOrderResult, error) {
 	var out epayOrderResult
 	pid := strings.TrimSpace(c.Param("pid"))
 	merPid, merKey, err := payMerchant(st)
@@ -158,7 +158,7 @@ func epayCreateOrder(c *fun.RouteCtx, st *store.Store, up *payx.Client) (epayOrd
 		OutTradeNo: outTradeNo, Channel: channel, Subject: subject,
 		Money: money, NotifyURL: notifyURL, ReturnURL: returnURL,
 		ClientIP: firstNonEmpty(strings.TrimSpace(c.Param("clientip")), c.RequestCtx.RemoteIP().String()),
-		NeedQR:   strings.TrimSpace(c.Param("rawurl")) == "1",
+		NeedQR:   needQR,
 	})
 	if err != nil {
 		return out, err
