@@ -123,11 +123,7 @@ onActivated(() => { void loadStatus() })
 
 
 async function qrImageFor(channel: string, qr: string, width: number): Promise<string> {
-  if (channel === 'alipay' && qr.startsWith('https://qr.alipay.com/')) {
-    const code = qr.slice('https://qr.alipay.com/'.length)
-    if (code) return 'https://mobilecodec.alipay.com/show.htm?code=' + encodeURIComponent(code) + '&picSize=256'
-  }
-  return QRCode.toDataURL(qr, { width, margin: 1 })
+  return QRCode.toDataURL(qr, { width, margin: 1, errorCorrectionLevel: 'H' })
 }
 
 // ---- 测试支付（弹窗收银台 + SSE 状态推送） ----
@@ -191,7 +187,7 @@ async function refreshPayQR(tradeNo: string) {
 
 async function payQrError() {
   if (!payQrContent.value) return
-  payQrImg.value = await QRCode.toDataURL(payQrContent.value, { width: 220, margin: 1 })
+  payQrImg.value = await QRCode.toDataURL(payQrContent.value, { width: 220, margin: 1, errorCorrectionLevel: 'H' })
 }
 
 function startQRRefresh(tradeNo: string) {
@@ -374,7 +370,10 @@ function fen2yuan(fen: number): string { return (fen / 100).toFixed(2) }
         <div class="cm-no mono">{{ payOrder.tradeNo }}</div>
 
         <div v-if="payOrder.status === 0" class="cm-body">
-          <img v-if="payQrImg" :src="payQrImg" class="cm-qr" alt="扫码支付" @error="payQrError" />
+          <div v-if="payQrImg" class="cm-qr-wrap">
+            <img :src="payQrImg" class="cm-qr" alt="扫码支付" @error="payQrError" />
+            <div class="cm-qr-logo" :style="{ background: payOrder.channel === 'wxpay' ? '#07c160' : '#1677ff' }">{{ payOrder.channel === 'wxpay' ? '微' : '支' }}</div>
+          </div>
           <div class="cm-tip">请使用 <b>{{ payOrder.channel === 'wxpay' ? '微信' : '支付宝' }}</b> 扫码支付</div>
           <a v-if="payOrder.channel === 'alipay' && payOrder.payurl" class="cm-official" :href="payOrder.payurl" target="_blank" rel="noopener">扫不了？打开支付宝官方收银台</a>
         </div>
@@ -426,7 +425,9 @@ function fen2yuan(fen: number): string { return (fen / 100).toFixed(2) }
 .cm-amount { font-size: 32px; font-weight: 900; font-family: Consolas, monospace; margin: 6px 0 2px; }
 .cm-no { font-size: 11px; color: var(--cb-ink-3); margin-bottom: 14px; }
 .cm-body { display: flex; flex-direction: column; align-items: center; gap: 10px; padding-bottom: 4px; }
-.cm-qr { border: 3px solid var(--cb-ink, #1c1b1a); border-radius: 12px; width: 220px; }
+.cm-qr-wrap { position:relative; display:inline-block; }
+.cm-qr { border: 3px solid var(--cb-ink, #1c1b1a); border-radius: 12px; width: 220px; display:block; }
+.cm-qr-logo { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:44px; height:44px; border-radius:10px; display:flex; align-items:center; justify-content:center; color:#fff; font-size:24px; font-weight:900; border:3px solid #fff; box-shadow:0 1px 5px rgba(0,0,0,.25); }
 .cm-tip { font-size: 13px; color: var(--cb-ink-3); }
 .cm-official { display:inline-block; margin-top:8px; font-size:13px; font-weight:800; color:#1677ff; text-decoration:none; }
 .cm-official:hover { text-decoration:underline; }

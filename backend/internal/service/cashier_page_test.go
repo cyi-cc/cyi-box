@@ -2,7 +2,6 @@ package service
 
 import (
 	"bytes"
-	"html/template"
 	"strings"
 	"testing"
 )
@@ -29,11 +28,10 @@ func TestCashierTemplateRendersQRRefresh(t *testing.T) {
 	}
 }
 
-func TestQRImageURLUsesAlipayOfficialImage(t *testing.T) {
+func TestQRImageURLRendersLocally(t *testing.T) {
 	got := qrImageURL("alipay", "https://qr.alipay.com/upx0test")
-	want := template.URL("https://mobilecodec.alipay.com/show.htm?code=upx0test&picSize=256")
-	if got != want {
-		t.Fatalf("official qr image = %q, want %q", got, want)
+	if !strings.HasPrefix(string(got), "data:image/png;base64,") {
+		t.Fatalf("local qr image = %q", got)
 	}
 }
 

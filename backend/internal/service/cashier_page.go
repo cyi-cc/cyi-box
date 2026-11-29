@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/base64"
 	"html/template"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +41,7 @@ body{min-height:100vh;display:flex;align-items:center;justify-content:center;bac
 .qr-area{display:flex;flex-direction:column;align-items:center;gap:14px}
 .qr-frame{position:relative;padding:14px;background:#fff;border:3px solid var(--ink);border-radius:16px;box-shadow:5px 5px 0 var(--ink)}
 .qr-frame img{display:block;width:240px;height:240px;border-radius:8px}
+.qr-logo{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:46px;height:46px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:25px;font-weight:900;border:3px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.25);z-index:2}
 .qr-empty{width:240px;height:240px;display:flex;align-items:center;justify-content:center;color:var(--ink3);font-size:13px}
 .corner{position:absolute;width:18px;height:18px;border:3px solid var(--blue)}
 .tl{top:-6px;left:-6px;border-right:0;border-bottom:0;border-radius:8px 0 0 0}
@@ -72,6 +72,7 @@ svg{display:block}
     <div class="qr-frame">
       <img id="qrimg" src="{{.QRDataURL}}" alt="{{.ChannelName}}扫码"{{if not .QRDataURL}} style="display:none"{{end}}>
       <div id="qrempty" class="qr-empty"{{if .QRDataURL}} style="display:none"{{end}}>二维码生成失败，请刷新重试</div>
+      {{if .QRDataURL}}<div class="qr-logo" style="background:{{.ChannelColor}}">{{.ChannelBadge}}</div>{{end}}
       <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
     </div>
     <div class="tip"><span class="badge" style="background:{{.ChannelColor}}">{{.ChannelBadge}}</span>打开<b>{{.ChannelName}}</b>扫一扫完成付款</div>
@@ -222,14 +223,8 @@ func renderCashier(c *fun.RouteCtx, o db.PayOrder) error {
 	return nil
 }
 
-// qrImageURL 支付宝优先使用支付宝官方 mobilecodec 图片；微信等仍本地生成。
+// qrImageURL 用上游二维码内容本地重绘；高容错级别允许中间放渠道标识。
 func qrImageURL(channel, qr string) template.URL {
-	if channel == "alipay" && strings.HasPrefix(qr, "https://qr.alipay.com/") {
-		code := strings.TrimPrefix(qr, "https://qr.alipay.com/")
-		if code != "" {
-			return template.URL("https://mobilecodec.alipay.com/show.htm?code=" + url.QueryEscape(code) + "&picSize=256")
-		}
-	}
 	return qrDataURL(qr)
 }
 
@@ -237,7 +232,7 @@ func qrDataURL(qr string) template.URL {
 	if qr == "" {
 		return ""
 	}
-	png, err := qrcode.Encode(qr, qrcode.Medium, 256)
+	png, err := qrcode.Encode(qr, qrcode.High, 256)
 	if err != nil {
 		return ""
 	}
