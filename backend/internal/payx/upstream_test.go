@@ -148,7 +148,7 @@ func TestFetchQRCodeAlipayRenewalFallback(t *testing.T) {
 				t.Errorf("renewal request missing Referer")
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"qrCode":"https://qr.alipay.com/upx0renewed","succ":true}`))
+			_, _ = w.Write([]byte(`{"qrCode":"https://qr.alipay.com/upx0renewed","qrExpirySeconds":37,"succ":true}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -189,7 +189,7 @@ func TestRefreshQRCodeUsesStoredRenewalEndpoint(t *testing.T) {
 		case "/standard/renewQRCode.json":
 			renewalHits++
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"qrCode":"https://qr.alipay.com/upx0renewed","succ":true}`))
+			_, _ = w.Write([]byte(`{"qrCode":"https://qr.alipay.com/upx0renewed","qrExpirySeconds":37,"succ":true}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -204,12 +204,15 @@ func TestRefreshQRCodeUsesStoredRenewalEndpoint(t *testing.T) {
 	if qr != "https://qr.alipay.com/upx0initial" {
 		t.Fatalf("initial qr = %q", qr)
 	}
-	qr, err = c.RefreshQRCode(context.Background(), "CAT-test")
+	detail, err := c.RefreshQRCodeDetails(context.Background(), "CAT-test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if qr != "https://qr.alipay.com/upx0renewed" {
-		t.Fatalf("renewed qr = %q", qr)
+	if detail.Code != "https://qr.alipay.com/upx0renewed" {
+		t.Fatalf("renewed qr = %q", detail.Code)
+	}
+	if detail.ExpirySeconds != 37 {
+		t.Fatalf("expiry = %d, want 37", detail.ExpirySeconds)
 	}
 	if paymentHits != 1 || renewalHits != 1 {
 		t.Fatalf("paymentHits=%d renewalHits=%d, want 1/1", paymentHits, renewalHits)

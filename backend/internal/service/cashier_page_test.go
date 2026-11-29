@@ -20,7 +20,7 @@ func TestCashierTemplateRendersQRRefresh(t *testing.T) {
 		`var CHANNEL = "alipay";`,
 		"/api/cashier-qrcode?trade_no=",
 		`id="qrimg"`,
-		"setInterval(refreshQR, 60000)",
+		"setInterval(refreshQR, 10000)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("cashier template missing %q", want)

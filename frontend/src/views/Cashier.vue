@@ -47,7 +47,7 @@ function startQRRefresh() {
   stopQRRefresh()
   if (!info.value || info.value.status !== 0 || info.value.channel !== 'alipay') return
   void refreshQR()
-  qrTimer = setInterval(() => { void refreshQR() }, 60000)
+  qrTimer = setInterval(() => { void refreshQR() }, 10000)
 }
 
 async function applyStatus(status: number, returnUrl?: string) {

@@ -173,6 +173,7 @@ func epayJSON(c *fun.RouteCtx, obj map[string]any) error {
 		return err
 	}
 	c.RequestCtx.Response.Header.Set("Content-Type", "application/json; charset=utf-8")
+	c.RequestCtx.Response.Header.Set("Cache-Control", "no-store")
 	c.RequestCtx.Write(raw)
 	return nil
 }

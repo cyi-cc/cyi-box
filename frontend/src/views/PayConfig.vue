@@ -157,7 +157,7 @@ function startQRRefresh(tradeNo: string) {
   stopQRRefresh()
   if (!payOrder.value || payOrder.value.channel !== 'alipay') return
   void refreshPayQR(tradeNo)
-  qrTimer = setInterval(() => { void refreshPayQR(tradeNo) }, 60000)
+  qrTimer = setInterval(() => { void refreshPayQR(tradeNo) }, 10000)
 }
 
 async function applyStatus(tradeNo: string, status: number) {

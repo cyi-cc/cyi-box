@@ -114,7 +114,7 @@ function refreshQR() {
 function startQRRefresh() {
   if (STATUS !== 0 || CHANNEL !== 'alipay') return;
   refreshQR();
-  qrTimer = setInterval(refreshQR, 60000);
+  qrTimer = setInterval(refreshQR, 10000);
 }
 
 function stopQRRefresh() {
@@ -229,10 +229,15 @@ func qrDataURL(qr string) template.URL {
 	return template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png))
 }
 
+type cashierQRState struct {
+	at     int64
+	expiry int64
+}
+
 var cashierQRRefresh = struct {
 	sync.Mutex
-	at map[string]int64
-}{at: map[string]int64{}}
+	at map[string]cashierQRState
+}{at: map[string]cashierQRState{}}
 
 // PayCashierQRHandler GET /cashier-qrcode?trade_no=：给收银台提供可刷新的二维码。
 // 支付宝电脑收款二维码约 99 秒过期，不能只在下单时静态提取一次。
@@ -257,34 +262,46 @@ func PayCashierQRHandler(st *store.Store, up *payx.Client) fun.RouteHandler {
 
 		qr := o.Qrcode
 		cashierQRRefresh.Lock()
-		lastFetch := cashierQRRefresh.at[o.UpstreamTradeNo]
-		for k, at := range cashierQRRefresh.at {
-			if now-at > 3600 {
+		state := cashierQRRefresh.at[o.UpstreamTradeNo]
+		for k, v := range cashierQRRefresh.at {
+			if now-v.at > 3600 {
 				delete(cashierQRRefresh.at, k)
 			}
 		}
 		cashierQRRefresh.Unlock()
-		if lastFetch == 0 {
-			lastFetch = o.CreatedAt
+		if state.at == 0 {
+			state.at = o.CreatedAt
 		}
-		needFetch := qr == "" || (o.Channel == "alipay" && now-lastFetch >= 45)
+		if state.expiry <= 0 || state.expiry > 180 {
+			state.expiry = 99
+		}
+		remaining := state.at + state.expiry - now
+		needFetch := qr == "" || (o.Channel == "alipay" && remaining <= 20)
 		if needFetch {
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-			fresh, fetchErr := up.RefreshQRCode(ctx, o.UpstreamTradeNo)
+			fresh, fetchErr := up.RefreshQRCodeDetails(ctx, o.UpstreamTradeNo)
 			cancel()
-			if fetchErr == nil && fresh != "" {
-				qr = fresh
+			if fetchErr == nil && fresh.Code != "" {
+				qr = fresh.Code
 				_ = st.Q().SetPayOrderQrcode(context.Background(), db.SetPayOrderQrcodeParams{Qrcode: qr, ID: o.ID})
+				expiry := int64(fresh.ExpirySeconds)
+				if expiry <= 0 || expiry > 180 {
+					expiry = 99
+				}
+				state = cashierQRState{at: now, expiry: expiry}
+				remaining = expiry
 				cashierQRRefresh.Lock()
-				cashierQRRefresh.at[o.UpstreamTradeNo] = now
+				cashierQRRefresh.at[o.UpstreamTradeNo] = state
 				cashierQRRefresh.Unlock()
+			} else if remaining <= 0 {
+				qr = ""
 			}
 		}
 		img := qrDataURL(qr)
 		if qr == "" || img == "" {
-			return epayJSON(c, map[string]any{"code": 0, "msg": "二维码生成失败"})
+			return epayJSON(c, map[string]any{"code": 0, "msg": "二维码已过期，刷新失败"})
 		}
-		return epayJSON(c, map[string]any{"code": 1, "qrcode": qr, "qr_image": string(img), "channel": o.Channel})
+		return epayJSON(c, map[string]any{"code": 1, "qrcode": qr, "qr_image": string(img), "channel": o.Channel, "expires_in": remaining})
 	}
 }
 
