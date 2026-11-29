@@ -31,7 +31,7 @@ function stopQRRefresh() {
 
 
 async function qrImageFor(channel: string, qr: string, width: number): Promise<string> {
-  return QRCode.toDataURL(qr, { width, margin: 1, errorCorrectionLevel: 'H' })
+  return QRCode.toDataURL(qr, { width, margin: 1 })
 }
 
 async function refreshQR() {
@@ -50,7 +50,7 @@ async function refreshQR() {
 
 async function cashQrError() {
   if (!info.value?.qrcode) return
-  qrDataUrl.value = await QRCode.toDataURL(info.value.qrcode, { width: 240, margin: 1, errorCorrectionLevel: 'H' })
+  qrDataUrl.value = await QRCode.toDataURL(info.value.qrcode, { width: 240, margin: 1 })
 }
 
 function startQRRefresh() {
@@ -158,7 +158,6 @@ function fen2yuan(fen: number): string { return (fen / 100).toFixed(2) }
           <div class="cash-qr-frame">
             <img v-if="qrDataUrl" :src="qrDataUrl" class="cash-qr" :alt="chMeta.name + '扫码'" @error="cashQrError" />
             <div v-else class="cash-qr-empty">二维码生成中…</div>
-            <div v-if="qrDataUrl" class="cash-qr-logo" :style="{ background: chMeta.color }">{{ chMeta.badge }}</div>
             <div class="cash-qr-corner tl" /><div class="cash-qr-corner tr" />
             <div class="cash-qr-corner bl" /><div class="cash-qr-corner br" />
           </div>
@@ -213,7 +212,6 @@ function fen2yuan(fen: number): string { return (fen / 100).toFixed(2) }
   box-shadow: 5px 5px 0 var(--cb-ink, #1c1b1a);
 }
 .cash-qr { display: block; border-radius: 8px; }
-.cash-qr-logo { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:46px; height:46px; border-radius:10px; display:flex; align-items:center; justify-content:center; color:#fff; font-size:25px; font-weight:900; border:3px solid #fff; box-shadow:0 1px 5px rgba(0,0,0,.25); z-index:2; }
 .cash-qr-empty {
   width: 240px; height: 240px; display: flex; align-items: center; justify-content: center;
   color: var(--cb-ink-3, #8a8577); font-size: 13px;
