@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -46,8 +47,9 @@ type alipayQRMeta struct {
 
 // Client 上游平台客户端（fun.Wired 单例）。
 type Client struct {
-	base    string
-	httpCli *http.Client
+	base     string
+	httpCli  *http.Client
+	proxyURL *url.URL
 
 	mu           sync.Mutex
 	token        string
@@ -68,8 +70,29 @@ type Client struct {
 
 func (c *Client) New() error {
 	c.base = "https://catfk.com"
-	c.httpCli = &http.Client{Timeout: 30 * time.Second}
+	proxy := strings.TrimSpace(os.Getenv("CYIBOX_UPSTREAM_PROXY"))
+	if proxy != "" {
+		// 也兼容 host:port:user:pass 形式，统一按 socks5 代理解析。
+		if !strings.Contains(proxy, "://") && strings.Count(proxy, ":") == 3 {
+			parts := strings.SplitN(proxy, ":", 4)
+			proxy = "socks5://" + url.UserPassword(parts[2], parts[3]).String() + "@" + parts[0] + ":" + parts[1]
+		}
+		u, err := url.Parse(proxy)
+		if err != nil || u.Host == "" {
+			return fmt.Errorf("CYIBOX_UPSTREAM_PROXY 格式错误")
+		}
+		c.proxyURL = u
+	}
+	c.httpCli = c.newHTTPClient(nil)
 	return nil
+}
+
+func (c *Client) newHTTPClient(jar http.CookieJar) *http.Client {
+	cli := &http.Client{Timeout: 30 * time.Second, Jar: jar}
+	if c.proxyURL != nil {
+		cli.Transport = &http.Transport{Proxy: http.ProxyURL(c.proxyURL)}
+	}
+	return cli
 }
 
 // Username 已配置的上游账号。
@@ -553,7 +576,7 @@ func (c *Client) CreateOrder(ctx context.Context, goodsKey string, quantity, cha
 // 都失败时回退到 /payApi/ 收银页 URL（扫码打开后仍可继续跳转支付）。
 func (c *Client) FetchQRCode(ctx context.Context, tradeNo string) (string, error) {
 	jar, _ := cookiejar.New(nil)
-	cli := &http.Client{Timeout: 30 * time.Second, Jar: jar}
+	cli := c.newHTTPClient(jar)
 	ua := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
@@ -635,7 +658,7 @@ func (c *Client) RefreshQRCodeDetails(ctx context.Context, tradeNo string) (QRCo
 	meta, ok := c.qrMeta[tradeNo]
 	c.mu.Unlock()
 	if ok && time.Now().Unix()-meta.At < 1800 {
-		cli := &http.Client{Timeout: 30 * time.Second}
+		cli := c.newHTTPClient(nil)
 		if detail, err := requestAlipayQRRenewal(ctx, cli, meta.RenewalURL, meta.Referer, ua); err == nil && detail.Code != "" {
 			detail.RenewalURL = meta.RenewalURL
 			detail.Referer = meta.Referer
