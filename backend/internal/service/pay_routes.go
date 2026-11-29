@@ -19,6 +19,10 @@ func PaySubmitHandler(st *store.Store, up *payx.Client) fun.RouteHandler {
 		if err != nil {
 			return epayFail(c, err)
 		}
+		if order.Channel == "alipay" && order.Payurl != "" {
+			c.RequestCtx.Redirect(order.Payurl, 302)
+			return nil
+		}
 		c.RequestCtx.Redirect("/cashier.php?trade_no="+order.TradeNo, 302)
 		return nil
 	}
@@ -31,9 +35,9 @@ func PayMapiHandler(st *store.Store, up *payx.Client) fun.RouteHandler {
 		if err != nil {
 			return epayFail(c, err)
 		}
-		payurl := order.Qrcode
+		payurl := order.Payurl
 		if payurl == "" {
-			payurl = order.Payurl
+			payurl = order.Qrcode
 		}
 		return epayJSON(c, map[string]any{
 			"code": 1, "msg": "success",

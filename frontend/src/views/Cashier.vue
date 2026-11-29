@@ -155,6 +155,7 @@ function fen2yuan(fen: number): string { return (fen / 100).toFixed(2) }
             <span class="cash-ch-badge" :style="{ background: chMeta.color }">{{ chMeta.badge }}</span>
             打开<b>{{ chMeta.name }}</b>扫一扫，向「池易」付款
           </div>
+          <a v-if="info!.channel === 'alipay' && info!.payurl" class="cash-official" :href="info!.payurl" target="_blank" rel="noopener">扫不了？打开支付宝官方收银台</a>
           <div class="cash-countdown">
             <n-icon><TimeOutline /></n-icon>
             支付剩余时间 {{ remainText }}
@@ -222,6 +223,8 @@ function fen2yuan(fen: number): string { return (fen / 100).toFixed(2) }
   border-radius: 6px; font-size: 14px; font-weight: 900;
   border: 2px solid var(--cb-ink, #1c1b1a);
 }
+.cash-official { display:inline-block; margin-top:10px; font-size:13px; font-weight:800; color:#1677ff; text-decoration:none; }
+.cash-official:hover { text-decoration:underline; }
 .cash-countdown {
   font-size: 12px; color: var(--cb-ink-3, #8a8577);
   display: flex; align-items: center; gap: 6px; width: 100%;

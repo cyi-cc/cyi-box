@@ -323,6 +323,7 @@ function fen2yuan(fen: number): string { return (fen / 100).toFixed(2) }
         <div v-if="payOrder.status === 0" class="cm-body">
           <img v-if="payQrImg" :src="payQrImg" class="cm-qr" alt="扫码支付" />
           <div class="cm-tip">请使用 <b>{{ payOrder.channel === 'wxpay' ? '微信' : '支付宝' }}</b> 扫码支付</div>
+          <a v-if="payOrder.channel === 'alipay' && payOrder.payurl" class="cm-official" :href="payOrder.payurl" target="_blank" rel="noopener">扫不了？打开支付宝官方收银台</a>
         </div>
         <div v-else-if="payOrder.status === 1" class="cm-body">
           <n-icon :size="52" color="#18a058"><CheckmarkCircleOutline /></n-icon>
@@ -374,6 +375,8 @@ function fen2yuan(fen: number): string { return (fen / 100).toFixed(2) }
 .cm-body { display: flex; flex-direction: column; align-items: center; gap: 10px; padding-bottom: 4px; }
 .cm-qr { border: 3px solid var(--cb-ink, #1c1b1a); border-radius: 12px; width: 220px; }
 .cm-tip { font-size: 13px; color: var(--cb-ink-3); }
+.cm-official { display:inline-block; margin-top:8px; font-size:13px; font-weight:800; color:#1677ff; text-decoration:none; }
+.cm-official:hover { text-decoration:underline; }
 .cm-ok { font-size: 18px; font-weight: 800; color: #18a058; }
 .cm-cards {
   text-align: left; font-size: 12px; font-family: Consolas, monospace; max-height: 180px;

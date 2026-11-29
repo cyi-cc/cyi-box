@@ -74,6 +74,7 @@ svg{display:block}
       <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
     </div>
     <div class="tip"><span class="badge" style="background:{{.ChannelColor}}">{{.ChannelBadge}}</span>打开<b>{{.ChannelName}}</b>扫一扫完成付款</div>
+    {{if and (eq .Channel "alipay") .Payurl}}<div class="tip" style="margin-top:8px"><a href="{{.Payurl}}" target="_blank" rel="noopener">扫不了？打开支付宝官方收银台</a></div>{{end}}
     <div class="cd">&#9200;&nbsp;支付剩余&nbsp;<b id="cdtext">--:--</b><span class="bar"><i id="cdbar"></i></span></div>
   </div>
 
@@ -176,6 +177,7 @@ type cashierPageData struct {
 	Subject      string
 	Money        string
 	QRDataURL    template.URL // template.URL 豁免 html/template 对 data: URL 的过滤
+	Payurl       template.URL
 	ExpiredAt    int64
 	Status       int64
 	Channel      string
@@ -207,6 +209,7 @@ func renderCashier(c *fun.RouteCtx, o db.PayOrder) error {
 		ChannelName:  chName,
 		ChannelBadge: chBadge,
 		ChannelColor: chColor,
+		Payurl:       template.URL(o.Payurl),
 	}
 	d.QRDataURL = qrDataURL(o.Qrcode)
 	var buf bytes.Buffer
