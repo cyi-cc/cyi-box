@@ -483,6 +483,13 @@ type PayUpstreamDto struct {
 	Password string
 }
 
+type PayUpstreamProxyDto struct {
+	Host     string
+	Port     string
+	Username string
+	Password string
+}
+
 type PayUpstreamStatusView struct {
 	Configured   int64
 	Username     string
@@ -500,6 +507,11 @@ type PayUpstreamStatusView struct {
 	WalletFrozen int64
 	Ensuring     int64
 	LastError    string
+	ProxyHost    string
+	ProxyPort    string
+	ProxyUser    string
+	ProxySid     string
+	ProxyOn      int64
 }
 
 type PayTestPayDto struct {
@@ -604,7 +616,6 @@ type LicenseAppSaveDto struct {
 type LicenseAppsView struct {
 	Items []LicenseAppView
 }
-
 
 type MemoryListDto struct {
 	Project string

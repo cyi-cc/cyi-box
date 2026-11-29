@@ -15,4 +15,9 @@ export default interface payUpstreamStatusView {
   walletFrozen:number
   ensuring:number
   lastError:string
+  proxyHost:string
+  proxyPort:string
+  proxyUser:string
+  proxySid:string
+  proxyOn:number
 }

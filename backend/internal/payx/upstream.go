@@ -87,12 +87,38 @@ func (c *Client) New() error {
 	return nil
 }
 
+func (c *Client) getProxy() *url.URL {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.proxyURL
+}
+
 func (c *Client) newHTTPClient(jar http.CookieJar) *http.Client {
-	cli := &http.Client{Timeout: 30 * time.Second, Jar: jar}
-	if c.proxyURL != nil {
-		cli.Transport = &http.Transport{Proxy: http.ProxyURL(c.proxyURL)}
+	return &http.Client{Timeout: 30 * time.Second, Jar: jar, Transport: &http.Transport{Proxy: func(*http.Request) (*url.URL, error) {
+		return c.getProxy(), nil
+	}}}
+}
+
+// SetProxy 设置上游 socks5/http 代理；host 为空表示直连。
+func (c *Client) SetProxy(host, port, username, password string) error {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		c.mu.Lock()
+		c.proxyURL = nil
+		c.mu.Unlock()
+		return nil
 	}
-	return cli
+	if strings.TrimSpace(port) == "" {
+		return fmt.Errorf("代理端口不能为空")
+	}
+	u, err := url.Parse("socks5://" + url.UserPassword(strings.TrimSpace(username), password).String() + "@" + host + ":" + strings.TrimSpace(port))
+	if err != nil {
+		return fmt.Errorf("代理配置格式错误")
+	}
+	c.mu.Lock()
+	c.proxyURL = u
+	c.mu.Unlock()
+	return nil
 }
 
 // Username 已配置的上游账号。

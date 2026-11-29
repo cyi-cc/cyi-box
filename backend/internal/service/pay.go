@@ -54,6 +54,11 @@ const (
 	keyUpGoodsKey  = "up_goods_key"
 	keyUpGoodsName = "up_goods_name"
 	keyUpLastErr   = "up_last_error"
+	keyUpProxyHost = "up_proxy_host"
+	keyUpProxyPort = "up_proxy_port"
+	keyUpProxyUser = "up_proxy_user"
+	keyUpProxyPass = "up_proxy_password" // AES 加密存储
+	keyUpProxySid  = "up_proxy_sid"
 )
 
 // ---- 易支付签名与金额工具 ----
@@ -256,6 +261,13 @@ func (s *PaySvc) UpstreamStatus() (dto.PayUpstreamStatusView, error) {
 		GoodsKey:    strSetting(s.Store, keyUpGoodsKey),
 		UnitPrice:   payUnitFen,
 		TargetMoney: payTargetFen,
+		ProxyHost:   strSetting(s.Store, keyUpProxyHost),
+		ProxyPort:   strSetting(s.Store, keyUpProxyPort),
+		ProxyUser:   strSetting(s.Store, keyUpProxyUser),
+		ProxySid:    strSetting(s.Store, keyUpProxySid),
+	}
+	if v.ProxyHost != "" {
+		v.ProxyOn = 1
 	}
 	if payEnsuring.Load() {
 		v.Ensuring = 1
@@ -315,6 +327,87 @@ func (s *PaySvc) SaveUpstream(d dto.PayUpstreamDto) (dto.PayUpstreamStatusView, 
 		}
 	}
 	ensureGoodsAsync(s.Store, s.Up)
+	return s.UpstreamStatus()
+}
+
+// applyUpstreamProxy 从 settings 装载代理；host 为空表示直连。
+func applyUpstreamProxy(st *store.Store, up *payx.Client, cfg *config.Config) {
+	host := strSetting(st, keyUpProxyHost)
+	if host == "" {
+		return // 未配置时保留 CYIBOX_UPSTREAM_PROXY 环境代理；页面清空时会显式切直连
+	}
+	user, pass := proxyUserPass(st, cfg)
+	if user == "" {
+		user = strSetting(st, keyUpProxyUser)
+	}
+	if err := up.SetProxy(host, strSetting(st, keyUpProxyPort), user, pass); err != nil {
+		log.Printf("[pay] 上游代理配置无效: %v", err)
+	}
+}
+
+func proxyUserPass(st *store.Store, cfg *config.Config) (string, string) {
+	base := strSetting(st, keyUpProxyUser)
+	if base == "" {
+		return "", ""
+	}
+	sid := strSetting(st, keyUpProxySid)
+	if sid == "" {
+		return "", ""
+	}
+	pass, _ := vault.Decrypt(cfg.VaultKey, strSetting(st, keyUpProxyPass))
+	return base + "-region-US-sid-" + sid + "-t-120", pass
+}
+
+// SaveUpstreamProxy 保存上游代理；host 留空表示直连。用户名填基础账号，系统自动绑定固定 sid。
+func (s *PaySvc) SaveUpstreamProxy(d dto.PayUpstreamProxyDto) (dto.PayUpstreamStatusView, error) {
+	host := strings.TrimSpace(d.Host)
+	if host == "" {
+		for _, k := range []string{keyUpProxyHost, keyUpProxyPort, keyUpProxyUser, keyUpProxyPass, keyUpProxySid} {
+			_ = s.Store.SetSetting(k, "")
+		}
+		_ = s.Up.SetProxy("", "", "", "")
+		return s.UpstreamStatus()
+	}
+	port := strings.TrimSpace(d.Port)
+	if n, err := strconv.Atoi(port); err != nil || n <= 0 || n > 65535 {
+		return dto.PayUpstreamStatusView{}, fun.Error(4001, "代理端口非法")
+	}
+	base := strings.TrimSpace(d.Username)
+	if base == "" {
+		return dto.PayUpstreamStatusView{}, fun.Error(4001, "代理用户名不能为空")
+	}
+	pass := d.Password
+	oldBase := strSetting(s.Store, keyUpProxyUser)
+	if pass == "" && oldBase == base {
+		pass, _ = vault.Decrypt(s.Cfg.VaultKey, strSetting(s.Store, keyUpProxyPass))
+	}
+	if pass == "" {
+		return dto.PayUpstreamStatusView{}, fun.Error(4001, "请输入代理密码")
+	}
+	sid := strSetting(s.Store, keyUpProxySid)
+	if sid == "" || oldBase != base {
+		buf := make([]byte, 4)
+		if _, err := rand.Read(buf); err != nil {
+			return dto.PayUpstreamStatusView{}, fun.Error(5000, "生成代理 sid 失败")
+		}
+		sid = hex.EncodeToString(buf)
+	}
+	fullUser := base + "-region-US-sid-" + sid + "-t-120"
+	if err := s.Up.SetProxy(host, port, fullUser, pass); err != nil {
+		return dto.PayUpstreamStatusView{}, fun.Error(4001, err.Error())
+	}
+	enc, err := vault.Encrypt(s.Cfg.VaultKey, pass)
+	if err != nil {
+		return dto.PayUpstreamStatusView{}, fun.Error(5000, "代理密码加密失败")
+	}
+	for k, v := range map[string]string{
+		keyUpProxyHost: host, keyUpProxyPort: port, keyUpProxyUser: base,
+		keyUpProxyPass: enc, keyUpProxySid: sid,
+	} {
+		if err := s.Store.SetSetting(k, v); err != nil {
+			return dto.PayUpstreamStatusView{}, fun.Error(5000, "保存代理配置失败")
+		}
+	}
 	return s.UpstreamStatus()
 }
 
@@ -882,6 +975,7 @@ func BootPay(st *store.Store, up *payx.Client, cfg *config.Config) {
 		log.Printf("[pay] 上游凭据解密失败: %v", err)
 		return
 	}
+	applyUpstreamProxy(st, up, cfg)
 	up.SetCredentialsLazy(username, pass)
 	ensureGoodsAsync(st, up)
 }

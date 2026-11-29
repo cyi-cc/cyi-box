@@ -61,6 +61,8 @@ async function copyCred(v: string) {
 
 // ---- 上游账号 + 状态 ----
 const upstream = ref({ account: '', password: '' })
+const proxy = ref({ host: '', port: '', username: '', password: '' })
+const proxySaving = ref(false)
 const saving = ref(false)
 const upStatus = ref<payUpstreamStatusView | null>(null)
 
@@ -69,6 +71,9 @@ async function loadStatus() {
   if (r.status === 0 && r.data) {
     upStatus.value = r.data
     upstream.value.account = r.data.username
+    proxy.value.host = r.data.proxyHost || ''
+    proxy.value.port = r.data.proxyPort || ''
+    proxy.value.username = r.data.proxyUser || ''
     // 自检进行中时轮询一次
     if (r.data.ensuring === 1) setTimeout(loadStatus, 3000)
   }
@@ -91,6 +96,25 @@ async function saveCfg() {
     }
   } finally {
     saving.value = false
+  }
+}
+
+async function saveProxy() {
+  proxySaving.value = true
+  try {
+    const r = await client.paySvc.saveUpstreamProxy({
+      host: proxy.value.host.trim(), port: proxy.value.port.trim(),
+      username: proxy.value.username.trim(), password: proxy.value.password
+    })
+    if (r.status === 0 && r.data) {
+      upStatus.value = r.data
+      proxy.value.password = ''
+      message.success(proxy.value.host ? '上游代理已保存' : '已切换为直连')
+    } else {
+      message.error(r.msg || '代理保存失败')
+    }
+  } finally {
+    proxySaving.value = false
   }
 }
 
@@ -279,6 +303,18 @@ function fen2yuan(fen: number): string { return (fen / 100).toFixed(2) }
         </n-form>
         <n-button type="primary" :loading="saving" @click="saveCfg">保存并验证</n-button>
 
+        <div class="proxy-box">
+          <div class="proxy-title">上游代理 <span v-if="upStatus?.proxyOn === 1" class="proxy-on">已配置</span></div>
+          <div class="proxy-grid">
+            <n-input v-model:value="proxy.host" placeholder="地址 host，留空直连" />
+            <n-input v-model:value="proxy.port" placeholder="端口" />
+            <n-input v-model:value="proxy.username" placeholder="基础用户名，如 uhnp1264551" />
+            <n-input v-model:value="proxy.password" type="password" show-password-on="click" placeholder="密码，已保存可留空" />
+          </div>
+          <div class="hint-line" style="margin:6px 0">自动绑定 region-US + 固定 sid + t-120；仅上游 catfk 请求走代理，其他请求直连。</div>
+          <n-button size="small" :loading="proxySaving" @click="saveProxy">保存代理</n-button>
+        </div>
+
         <div v-if="upStatus?.configured === 1" class="up-status">
           <div class="up-row">
             <span class="up-lb">商户</span>
@@ -392,4 +428,9 @@ function fen2yuan(fen: number): string { return (fen / 100).toFixed(2) }
   overflow: auto; background: var(--cb-cream, #f7f4ec); border-radius: 8px; padding: 10px;
   white-space: pre-wrap; word-break: break-all; width: 100%; margin: 0;
 }
+
+.proxy-box { margin-top:16px; padding-top:14px; border-top:1px dashed var(--cb-cream-2,#e5e0d5); }
+.proxy-title { font-size:13px; font-weight:900; margin-bottom:8px; }
+.proxy-on { color:#18a058; font-size:12px; margin-left:6px; }
+.proxy-grid { display:grid; grid-template-columns:1.4fr .7fr; gap:8px; }
 </style>

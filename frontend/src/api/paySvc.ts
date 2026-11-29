@@ -8,6 +8,7 @@ import type payStatsView from "./payStatsView";
 import type payTestPayDto from "./payTestPayDto";
 import type payTestPayView from "./payTestPayView";
 import type payUpstreamDto from "./payUpstreamDto";
+import type payUpstreamProxyDto from "./payUpstreamProxyDto";
 import type payUpstreamStatusView from "./payUpstreamStatusView";
 
 export default class paySvc {
@@ -26,6 +27,9 @@ export default class paySvc {
   }
   async saveUpstream(dto:payUpstreamDto, options?: RequestOptions): Promise<result<payUpstreamStatusView>> {
     return await this.client.request<payUpstreamStatusView>("paySvc", "saveUpstream", dto, options)
+  }
+  async saveUpstreamProxy(dto:payUpstreamProxyDto, options?: RequestOptions): Promise<result<payUpstreamStatusView>> {
+    return await this.client.request<payUpstreamStatusView>("paySvc", "saveUpstreamProxy", dto, options)
   }
   async stats(options?: RequestOptions): Promise<result<payStatsView>> {
     return await this.client.request<payStatsView>("paySvc", "stats", undefined, options)
