@@ -129,8 +129,8 @@ func epayCreateOrder(c *fun.RouteCtx, st *store.Store, up *payx.Client) (epayOrd
 	if channel == "" {
 		channel = "wxpay"
 	}
-	if channel != "wxpay" {
-		return out, errParam("当前仅支持微信支付（wxpay）")
+	if channel != "wxpay" && channel != "alipay" {
+		return out, errParam("当前仅支持微信支付（wxpay）或支付宝（alipay）")
 	}
 	outTradeNo := strings.TrimSpace(c.Param("out_trade_no"))
 	if outTradeNo == "" || len(outTradeNo) > 64 {

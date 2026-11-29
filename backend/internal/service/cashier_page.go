@@ -66,10 +66,10 @@ svg{display:block}
 
   <div id="wait" class="qr-area"{{if ne .Status 0}} style="display:none"{{end}}>
     <div class="qr-frame">
-      {{if .QRDataURL}}<img src="{{.QRDataURL}}" alt="支付宝扫码">{{else}}<div class="qr-empty">二维码生成失败，请刷新重试</div>{{end}}
+      {{if .QRDataURL}}<img src="{{.QRDataURL}}" alt="{{.ChannelName}}扫码">{{else}}<div class="qr-empty">二维码生成失败，请刷新重试</div>{{end}}
       <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
     </div>
-    <div class="tip"><span class="badge">支</span>打开<b>支付宝</b>扫一扫完成付款</div>
+    <div class="tip"><span class="badge" style="background:{{.ChannelColor}}">{{.ChannelBadge}}</span>打开<b>{{.ChannelName}}</b>扫一扫完成付款</div>
     <div class="cd">&#9200;&nbsp;支付剩余&nbsp;<b id="cdtext">--:--</b><span class="bar"><i id="cdbar"></i></span></div>
   </div>
 
@@ -134,22 +134,39 @@ tick();
 </html>`))
 
 type cashierPageData struct {
-	TradeNo   string
-	Subject   string
-	Money     string
-	QRDataURL template.URL // template.URL 豁免 html/template 对 data: URL 的过滤
-	ExpiredAt int64
-	Status    int64
+	TradeNo      string
+	Subject      string
+	Money        string
+	QRDataURL    template.URL // template.URL 豁免 html/template 对 data: URL 的过滤
+	ExpiredAt    int64
+	Status       int64
+	ChannelName  string
+	ChannelBadge string
+	ChannelColor string
+}
+
+func cashierChannelMeta(channel string) (name, badge, color string) {
+	if channel == "wxpay" {
+		return "微信", "微", "#07c160"
+	}
+	if channel == "alipay" {
+		return "支付宝", "支", "#1677ff"
+	}
+	return "支付应用", "付", "#1677ff"
 }
 
 // renderCashier 渲染收银台 HTML（二维码内容 → PNG data URL）。
 func renderCashier(c *fun.RouteCtx, o db.PayOrder) error {
+	chName, chBadge, chColor := cashierChannelMeta(o.Channel)
 	d := cashierPageData{
-		TradeNo:   o.TradeNo,
-		Subject:   o.Subject,
-		Money:     fenToYuan(o.Money),
-		ExpiredAt: o.ExpiredAt,
-		Status:    o.Status,
+		TradeNo:      o.TradeNo,
+		Subject:      o.Subject,
+		Money:        fenToYuan(o.Money),
+		ExpiredAt:    o.ExpiredAt,
+		Status:       o.Status,
+		ChannelName:  chName,
+		ChannelBadge: chBadge,
+		ChannelColor: chColor,
 	}
 	if o.Qrcode != "" {
 		if png, err := qrcode.Encode(o.Qrcode, qrcode.Medium, 256); err == nil {

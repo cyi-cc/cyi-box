@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"math"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"regexp"
 	"strings"
@@ -39,15 +41,16 @@ type Client struct {
 	base    string
 	httpCli *http.Client
 
-	mu       sync.Mutex
-	token    string
-	tokenAt  int64
-	username string
-	password string
-	shop     string
-	nickname string
-	channel   Channel
-	channelAt int64
+	mu           sync.Mutex
+	token        string
+	tokenAt      int64
+	username     string
+	password     string
+	shop         string
+	nickname     string
+	channels     []Channel
+	channelsAt   int64
+	channelsShop string
 
 	// 库存维护锁：确保同一时刻只有一个补库存流程（全程带锁）。
 	stockMu  sync.Mutex
@@ -265,7 +268,7 @@ func (c *Client) Userinfo(ctx context.Context) (nickname, shop string, err error
 	}
 	c.mu.Lock()
 	if c.shop != shop {
-		c.channel, c.channelAt = Channel{}, 0
+		c.channels, c.channelsAt, c.channelsShop = nil, 0, ""
 	}
 	c.nickname, c.shop = out.Nickname, shop
 	c.mu.Unlock()
@@ -432,48 +435,81 @@ func (c *Client) EnsureStock(ctx context.Context, goodsID, target int64) (int64,
 type Channel struct {
 	ID           int64  `json:"id"`
 	Name         string `json:"name"`
+	Code         string `json:"code"`
 	ShowName     string `json:"show_name"`
 	Status       int64  `json:"status"`
 	CustomStatus int64  `json:"custom_status"`
+	Paytype      struct {
+		Name string `json:"name"`
+	} `json:"paytype"`
 }
 
-// PayChannel 店铺当前可用的支付通道：优先微信，否则取第一个已启用通道，缓存 10 分钟。
-func (c *Client) PayChannel(ctx context.Context, shop string) (Channel, error) {
-	c.mu.Lock()
-	if c.channel.ID > 0 && time.Now().Unix()-c.channelAt < 600 {
-		ch := c.channel
-		c.mu.Unlock()
-		return ch, nil
+// EPayType 上游通道名映射到易支付渠道标识；无法识别时返回空。
+func (ch Channel) EPayType() string {
+	n := strings.ToLower(ch.Name + " " + ch.ShowName + " " + ch.Code + " " + ch.Paytype.Name)
+	if strings.Contains(n, "支付宝") || strings.Contains(n, "alipay") {
+		return "alipay"
 	}
-	c.mu.Unlock()
-	var list []Channel
-	if err := c.post(ctx, "/shopApi/Shop/getUserChannel", map[string]any{"token": shop}, "", &list); err != nil {
-		if strings.Contains(err.Error(), "Attempt to read property") {
-			return Channel{}, &apiError{"上游店铺支付通道未开通"}
-		}
+	if strings.Contains(n, "微信") || strings.Contains(n, "weixin") || strings.Contains(n, "wxpay") || strings.Contains(n, "wechat") {
+		return "wxpay"
+	}
+	return ""
+}
+
+// PayChannel 选择店铺支付通道：优先使用 prefer（wxpay/alipay）匹配的已启用通道；
+// 上游没有对应通道时依次回退到微信、支付宝、第一个已启用通道。通道列表缓存 10 分钟。
+func (c *Client) PayChannel(ctx context.Context, shop, prefer string) (Channel, error) {
+	list, err := c.payChannels(ctx, shop)
+	if err != nil {
 		return Channel{}, err
 	}
-	var pick Channel
-	for _, ch := range list {
-		if ch.Status != 1 || ch.CustomStatus != 1 {
-			continue
-		}
-		if pick.ID == 0 {
-			pick = ch
-		}
-		name := strings.ToLower(ch.Name + " " + ch.ShowName)
-		if strings.Contains(name, "微信") || strings.Contains(name, "weixin") || strings.Contains(name, "wxpay") {
-			pick = ch
-			break
+	prefer = strings.ToLower(strings.TrimSpace(prefer))
+	if prefer != "" {
+		for _, ch := range list {
+			if ch.EPayType() == prefer {
+				return ch, nil
+			}
 		}
 	}
-	if pick.ID == 0 {
-		return Channel{}, &apiError{"上游没有可用的支付通道"}
+	for _, fallback := range []string{"wxpay", "alipay"} {
+		for _, ch := range list {
+			if ch.EPayType() == fallback {
+				return ch, nil
+			}
+		}
+	}
+	return list[0], nil
+}
+
+// payChannels 拉取并缓存店铺已启用通道（同一店铺缓存 10 分钟）。
+func (c *Client) payChannels(ctx context.Context, shop string) ([]Channel, error) {
+	c.mu.Lock()
+	if shop == c.channelsShop && len(c.channels) > 0 && time.Now().Unix()-c.channelsAt < 600 {
+		cached := append([]Channel(nil), c.channels...)
+		c.mu.Unlock()
+		return cached, nil
+	}
+	c.mu.Unlock()
+	var raw []Channel
+	if err := c.post(ctx, "/shopApi/Shop/getUserChannel", map[string]any{"token": shop}, "", &raw); err != nil {
+		if strings.Contains(err.Error(), "Attempt to read property") {
+			return nil, &apiError{"上游店铺支付通道未开通"}
+		}
+		return nil, err
+	}
+	list := make([]Channel, 0, len(raw))
+	for _, ch := range raw {
+		if ch.Status == 1 && ch.CustomStatus == 1 {
+			list = append(list, ch)
+		}
+	}
+	if len(list) == 0 {
+		return nil, &apiError{"上游没有可用的支付通道"}
 	}
 	c.mu.Lock()
-	c.channel, c.channelAt = pick, time.Now().Unix()
+	c.channels, c.channelsAt, c.channelsShop = append([]Channel(nil), list...), time.Now().Unix(), shop
 	c.mu.Unlock()
-	return pick, nil
+	return list, nil
 }
 
 // PayOrderResult 上游下单结果。
@@ -502,18 +538,21 @@ func (c *Client) CreateOrder(ctx context.Context, goodsKey string, quantity, cha
 	return PayOrderResult{TradeNo: raw.TradeNo, TotalAmount: yuanFen(raw.TotalAmount), PayURL: raw.PayURL}, nil
 }
 
-// FetchQRCode 提取收银台二维码内容。
-// GET payment 302 到 /payApi/<通道>/pay.html 通用收银页，页面二维码
-// （generateQrcode?str=）编码的是收银页自身 URL（多重 URL 编码）。
+// FetchQRCode 提取收银台二维码内容，兼容两类上游收银台：
+// 1. 微信等通用收银页：generateQrcode?str= 编码最终支付地址；
+// 2. 支付宝电脑收款：catfk 先输出自动提交表单，POST 到支付宝网关后从收银页提取 qrCode。
+// 都失败时回退到 /payApi/ 收银页 URL（扫码打开后仍可继续跳转支付）。
 func (c *Client) FetchQRCode(ctx context.Context, tradeNo string) (string, error) {
-	cli := &http.Client{Timeout: 30 * time.Second}
+	jar, _ := cookiejar.New(nil)
+	cli := &http.Client{Timeout: 30 * time.Second, Jar: jar}
+	ua := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		c.base+"/shopApi/Pay/payment?trade_no="+tradeNo, nil)
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+	req.Header.Set("User-Agent", ua)
 	resp, err := cli.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("获取收银台页面失败: %w", err)
@@ -528,13 +567,102 @@ func (c *Client) FetchQRCode(ctx context.Context, tradeNo string) (string, error
 			return s, nil
 		}
 	}
+	if action, form, ok := parseAlipayForm(body); ok {
+		if u, parseErr := url.Parse(action); parseErr == nil && !u.IsAbs() {
+			if baseURL, baseErr := url.Parse(c.base); baseErr == nil {
+				action = baseURL.ResolveReference(u).String()
+			}
+		}
+		if qr, qrErr := fetchAlipayQRCode(ctx, cli, action, form, ua); qrErr == nil && qr != "" {
+			return qr, nil
+		}
+	}
 	if strings.HasPrefix(resp.Request.URL.Path, "/payApi/") {
 		return resp.Request.URL.String(), nil
 	}
 	return "", fmt.Errorf("收银台页面未找到二维码")
 }
 
-var genQrStrRe = regexp.MustCompile(`generateQrcode\.html\?str=([^"'&\s]+)`)
+var (
+	genQrStrRe   = regexp.MustCompile(`generateQrcode\.html\?str=([^"'&\s]+)`)
+	formActionRe = regexp.MustCompile(`(?is)<form\b[^>]*\baction\s*=\s*["']([^"']+)`)
+	inputTagRe   = regexp.MustCompile(`(?is)<input\b[^>]*>`)
+	htmlAttrRe   = regexp.MustCompile(`(?is)([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+	qrAlipayRe   = regexp.MustCompile(`https://qr\.alipay\.com/[A-Za-z0-9]+`)
+)
+
+// parseAlipayForm 解析 catfk 支付宝收银页的自动提交表单。
+func parseAlipayForm(body []byte) (string, url.Values, bool) {
+	if !bytes.Contains(bytes.ToLower(body), []byte("alipay")) {
+		return "", nil, false
+	}
+	m := formActionRe.FindSubmatch(body)
+	if len(m) != 2 {
+		return "", nil, false
+	}
+	action := html.UnescapeString(string(m[1]))
+	form := url.Values{}
+	for _, tag := range inputTagRe.FindAll(body, -1) {
+		attrs := htmlAttrs(string(tag))
+		name := attrs["name"]
+		if name != "" && name != "submit" {
+			form.Set(name, attrs["value"])
+		}
+	}
+	if len(form) == 0 {
+		return "", nil, false
+	}
+	return action, form, true
+}
+
+func htmlAttrs(tag string) map[string]string {
+	attrs := map[string]string{}
+	for _, m := range htmlAttrRe.FindAllStringSubmatch(tag, -1) {
+		value := m[2]
+		if m[3] != "" {
+			value = m[3]
+		}
+		attrs[strings.ToLower(m[1])] = html.UnescapeString(value)
+	}
+	return attrs
+}
+
+// fetchAlipayQRCode 提交支付宝网关表单并从收银页提取二维码 URL。
+func fetchAlipayQRCode(ctx context.Context, cli *http.Client, action string, form url.Values, ua string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, action, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", ua)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := cli.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("收银台跳转失败: %w", err)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	resp.Body.Close()
+	if err != nil {
+		return "", err
+	}
+	if qr := extractQRCodeInput(body); qr != "" {
+		return qr, nil
+	}
+	if m := qrAlipayRe.FindSubmatch(body); len(m) == 1 {
+		return string(m[0]), nil
+	}
+	return "", fmt.Errorf("支付宝收银页未找到二维码")
+}
+
+// extractQRCodeInput 从 HTML input[name=qrCode] 中提取 value（属性顺序不敏感）。
+func extractQRCodeInput(body []byte) string {
+	for _, tag := range inputTagRe.FindAll(body, -1) {
+		attrs := htmlAttrs(string(tag))
+		if strings.EqualFold(attrs["name"], "qrCode") && attrs["value"] != "" {
+			return attrs["value"]
+		}
+	}
+	return ""
+}
 
 // urlUnescapeMulti 多重 URL 解码（上游收银页 str 参数被编码了多次）。
 func urlUnescapeMulti(s string) string {
@@ -562,17 +690,45 @@ func (c *Client) OrderPaid(ctx context.Context, tradeNo string) (bool, error) {
 }
 
 // OrderCards 已支付订单交付的卡密列表。
-func (c *Client) OrderCards(ctx context.Context, tradeNo string) ([]string, error) {
+func (c *Client) OrderCards(ctx context.Context, tradeNo, queryPwd string) ([]string, error) {
 	var out struct {
 		Status   int64 `json:"status"`
 		Response struct {
 			Cards []string `json:"cards"`
 		} `json:"response"`
 	}
-	if err := c.post(ctx, "/shopApi/Order/info", map[string]any{"trade_no": tradeNo, "dump": 1}, "", &out); err != nil {
+	if err := c.post(ctx, "/shopApi/Order/info", map[string]any{"trade_no": tradeNo, "query_password": queryPwd, "dump": 1}, "", &out); err != nil {
 		return nil, err
 	}
 	return out.Response.Cards, nil
+}
+
+// MerchantOrder 商户侧订单详情（不受买家订单查询安全限制影响）。
+type MerchantOrder struct {
+	Status int64    // 0 未付款 1 已付款 2 已关闭 3 已退款
+	Cards  []string // 卡密商品已发货内容；非卡密/未发货为空
+}
+
+// MerchantOrderInfo 查询商户侧订单状态与卡密。response 在未支付/非卡密订单里
+// 可能是 null 或其它结构，单独二次解码，避免响应结构差异影响支付状态判断。
+func (c *Client) MerchantOrderInfo(ctx context.Context, tradeNo string) (MerchantOrder, error) {
+	var raw struct {
+		Status   int64           `json:"status"`
+		Response json.RawMessage `json:"response"`
+	}
+	if err := c.merchantPost(ctx, "/merchantApi/Order/orderInfo", map[string]any{"trade_no": tradeNo}, &raw); err != nil {
+		return MerchantOrder{}, err
+	}
+	out := MerchantOrder{Status: raw.Status}
+	if len(raw.Response) > 0 && string(raw.Response) != "null" {
+		var resp struct {
+			Cards []string `json:"cards"`
+		}
+		if err := json.Unmarshal(raw.Response, &resp); err == nil {
+			out.Cards = resp.Cards
+		}
+	}
+	return out, nil
 }
 
 // WalletInfo 商户钱包（可提现/冻结，分）。

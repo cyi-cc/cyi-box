@@ -615,7 +615,7 @@ func placeUpstream(st *store.Store, up *payx.Client, o *db.PayOrder, goodsID int
 	if shop == "" {
 		return fmt.Errorf("上游店铺未配置")
 	}
-	ch, err := up.PayChannel(ctx, shop)
+	ch, err := up.PayChannel(ctx, shop, o.Channel)
 	if err != nil {
 		return fmt.Errorf("上游支付通道不可用：%v", err)
 	}
@@ -651,9 +651,8 @@ func placeUpstream(st *store.Store, up *payx.Client, o *db.PayOrder, goodsID int
 
 // epayChannel 上游通道名 → 易支付渠道标识（上游通道可能调整，以实际选中为准）。
 func epayChannel(ch payx.Channel) string {
-	n := strings.ToLower(ch.Name + " " + ch.ShowName)
-	if strings.Contains(n, "支付宝") || strings.Contains(n, "alipay") {
-		return "alipay"
+	if typ := ch.EPayType(); typ != "" {
+		return typ
 	}
 	return "wxpay"
 }
@@ -724,11 +723,26 @@ func (p *PayPoller) sweep() {
 			})
 			continue
 		}
-		paid, err := p.Up.OrderPaid(ctx, o.UpstreamTradeNo)
-		if err != nil || !paid {
-			continue
+		var cards []string
+		if info, err := p.Up.MerchantOrderInfo(ctx, o.UpstreamTradeNo); err == nil {
+			if info.Status != 1 {
+				// 上游已关闭/退款的交易不可能再支付成功，本地同步关闭，不再等到 30 分钟超时。
+				if info.Status == 2 || info.Status == 3 {
+					_ = p.Store.Q().SetPayOrderStatus(ctx, db.SetPayOrderStatusParams{
+						Status: payStatusClosed, PaidAt: 0, Cards: "", ID: o.ID,
+					})
+				}
+				continue
+			}
+			cards = info.Cards
+		} else {
+			// 商户侧接口异常时回退买家支付查询；catfk 买家订单详情有安全时限，卡密取不到不影响入账。
+			paid, err := p.Up.OrderPaid(ctx, o.UpstreamTradeNo)
+			if err != nil || !paid {
+				continue
+			}
+			cards, _ = p.Up.OrderCards(ctx, o.UpstreamTradeNo, o.QueryPwd)
 		}
-		cards, _ := p.Up.OrderCards(ctx, o.UpstreamTradeNo)
 		_ = p.Store.Q().SetPayOrderStatus(ctx, db.SetPayOrderStatusParams{
 			Status: payStatusPaid, PaidAt: now, Cards: strings.Join(cards, "\n"), ID: o.ID,
 		})
