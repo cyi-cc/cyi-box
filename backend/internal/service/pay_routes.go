@@ -24,28 +24,28 @@ func PaySubmitHandler(st *store.Store, up *payx.Client) fun.RouteHandler {
 	}
 }
 
-// payMapiHandler GET/POST /mapi.php：验签建单，JSON 返回 payurl/qrcode。
+// payMapiHandler GET/POST /mapi.php：验签建单。
+// 按易支付 V1 默认只返回收银台 payurl；rawurl=1 是扩展参数，才改返二维码内容 qrcode。
 func PayMapiHandler(st *store.Store, up *payx.Client) fun.RouteHandler {
 	return func(c *fun.RouteCtx) error {
 		order, err := epayCreateOrder(c, st, up)
 		if err != nil {
 			return epayFail(c, err)
 		}
-		payurl := order.Qrcode
-		if payurl == "" {
-			payurl = order.Payurl
-		}
-		return epayJSON(c, map[string]any{
+		resp := map[string]any{
 			"code": 1, "msg": "success",
 			"trade_no":     order.TradeNo,
 			"out_trade_no": order.OutTradeNo,
 			"type":         order.Channel,
 			"name":         order.Subject,
 			"money":        fenToYuan(order.Money),
-			"payurl":       payurl,
-			"qrcode":       order.Qrcode,
-			"urlscheme":    order.Qrcode,
-		})
+		}
+		if strings.TrimSpace(c.Param("rawurl")) == "1" && order.Qrcode != "" {
+			resp["qrcode"] = order.Qrcode
+		} else {
+			resp["payurl"] = requestBase(c.RequestCtx) + "/cashier.php?trade_no=" + order.TradeNo
+		}
+		return epayJSON(c, resp)
 	}
 }
 
@@ -157,7 +157,7 @@ func epayCreateOrder(c *fun.RouteCtx, st *store.Store, up *payx.Client) (epayOrd
 	order, err := createPayOrder(st, up, createPayOrderIn{
 		OutTradeNo: outTradeNo, Channel: channel, Subject: subject,
 		Money: money, NotifyURL: notifyURL, ReturnURL: returnURL,
-		ClientIP: c.RequestCtx.RemoteIP().String(),
+		ClientIP: firstNonEmpty(strings.TrimSpace(c.Param("clientip")), c.RequestCtx.RemoteIP().String()),
 	})
 	if err != nil {
 		return out, err
@@ -165,6 +165,13 @@ func epayCreateOrder(c *fun.RouteCtx, st *store.Store, up *payx.Client) (epayOrd
 	out.TradeNo, out.OutTradeNo, out.Channel = order.TradeNo, order.OutTradeNo, order.Channel
 	out.Subject, out.Money, out.Payurl, out.Qrcode = order.Subject, order.Money, order.Payurl, order.Qrcode
 	return out, nil
+}
+
+func firstNonEmpty(v, fallback string) string {
+	if v != "" {
+		return v
+	}
+	return fallback
 }
 
 func epayJSON(c *fun.RouteCtx, obj map[string]any) error {
@@ -179,7 +186,7 @@ func epayJSON(c *fun.RouteCtx, obj map[string]any) error {
 }
 
 func epayFail(c *fun.RouteCtx, err error) error {
-	return epayJSON(c, map[string]any{"code": -1, "msg": err.Error()})
+	return epayJSON(c, map[string]any{"code": 0, "msg": err.Error()})
 }
 
 func errParam(msg string) error { return fun.Error(4001, msg) }
