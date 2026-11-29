@@ -585,6 +585,8 @@ func (c *Client) FetchQRCode(ctx context.Context, tradeNo string) (string, error
 		if detail, qrErr := fetchAlipayQRCode(ctx, cli, action, form, ua); qrErr == nil && detail.Code != "" {
 			c.rememberAlipayQR(tradeNo, detail)
 			return detail.Code, nil
+		} else if qrErr != nil {
+			return "", qrErr
 		}
 	}
 	if strings.HasPrefix(resp.Request.URL.Path, "/payApi/") {
