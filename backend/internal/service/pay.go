@@ -645,6 +645,7 @@ type createPayOrderIn struct {
 	NotifyURL  string
 	ReturnURL  string
 	ClientIP   string
+	NeedQR     bool // rawurl 直连码调用才同步取码；收银台模式由 /cashier-qrcode 懒加载
 }
 
 // createPayOrder 本地建单 → 库存保障（带锁）→ 上游下单 → 写回 payurl/二维码。
@@ -690,7 +691,7 @@ func createPayOrder(st *store.Store, up *payx.Client, in createPayOrderIn) (db.P
 	if err != nil {
 		return db.PayOrder{}, fmt.Errorf("创建订单失败")
 	}
-	if err := placeUpstream(st, up, &o, goodsID, goodsKey, quantity); err != nil {
+	if err := placeUpstream(st, up, &o, goodsID, goodsKey, quantity, in.NeedQR); err != nil {
 		if o.UpstreamTradeNo == "" {
 			_ = st.Q().SetPayOrderStatus(context.Background(), db.SetPayOrderStatusParams{
 				Status: payStatusClosed, PaidAt: 0, Cards: "", ID: o.ID,
@@ -702,7 +703,7 @@ func createPayOrder(st *store.Store, up *payx.Client, in createPayOrderIn) (db.P
 }
 
 // placeUpstream 库存保障（全程带锁）→ 上游下单 → 回写。
-func placeUpstream(st *store.Store, up *payx.Client, o *db.PayOrder, goodsID int64, goodsKey string, quantity int64) error {
+func placeUpstream(st *store.Store, up *payx.Client, o *db.PayOrder, goodsID int64, goodsKey string, quantity int64, needQR bool) error {
 	ctx := context.Background()
 	shop := strSetting(st, keyUpShop)
 	if shop == "" {
@@ -733,13 +734,15 @@ func placeUpstream(st *store.Store, up *payx.Client, o *db.PayOrder, goodsID int
 	}); err != nil {
 		return fmt.Errorf("回写上游订单失败")
 	}
-	if qr, qrErr := up.FetchQRCode(ctx, res.TradeNo); qrErr == nil && qr != "" {
-		_ = st.Q().SetPayOrderQrcode(ctx, db.SetPayOrderQrcodeParams{Qrcode: qr, ID: o.ID})
-		o.Qrcode = qr
-	} else if qrErr != nil {
-		log.Printf("[pay] 订单 %s 取二维码失败: %v", o.TradeNo, qrErr)
-		if o.Channel == "alipay" {
-			return fmt.Errorf("支付宝直连二维码获取失败：%v", qrErr)
+	if needQR {
+		if qr, qrErr := up.FetchQRCode(ctx, res.TradeNo); qrErr == nil && qr != "" {
+			_ = st.Q().SetPayOrderQrcode(ctx, db.SetPayOrderQrcodeParams{Qrcode: qr, ID: o.ID})
+			o.Qrcode = qr
+		} else if qrErr != nil {
+			log.Printf("[pay] 订单 %s 取二维码失败: %v", o.TradeNo, qrErr)
+			if o.Channel == "alipay" {
+				return fmt.Errorf("支付宝直连二维码获取失败：%v", qrErr)
+			}
 		}
 	}
 	return nil

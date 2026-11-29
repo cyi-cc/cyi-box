@@ -70,7 +70,7 @@ svg{display:block}
   <div id="wait" class="qr-area"{{if ne .Status 0}} style="display:none"{{end}}>
     <div class="qr-frame">
       <img id="qrimg" src="{{.QRDataURL}}" alt="{{.ChannelName}}扫码"{{if not .QRDataURL}} style="display:none"{{end}}>
-      <div id="qrempty" class="qr-empty"{{if .QRDataURL}} style="display:none"{{end}}>二维码生成失败，请刷新重试</div>
+      <div id="qrempty" class="qr-empty"{{if .QRDataURL}} style="display:none"{{end}}>二维码生成中…</div>
       <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
     </div>
     <div class="tip"><span class="badge" style="background:{{.ChannelColor}}">{{.ChannelBadge}}</span>打开<b>{{.ChannelName}}</b>扫一扫完成付款</div>

@@ -158,6 +158,7 @@ func epayCreateOrder(c *fun.RouteCtx, st *store.Store, up *payx.Client) (epayOrd
 		OutTradeNo: outTradeNo, Channel: channel, Subject: subject,
 		Money: money, NotifyURL: notifyURL, ReturnURL: returnURL,
 		ClientIP: firstNonEmpty(strings.TrimSpace(c.Param("clientip")), c.RequestCtx.RemoteIP().String()),
+		NeedQR:   strings.TrimSpace(c.Param("rawurl")) == "1",
 	})
 	if err != nil {
 		return out, err
