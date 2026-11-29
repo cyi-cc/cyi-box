@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"html/template"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -211,7 +212,7 @@ func renderCashier(c *fun.RouteCtx, o db.PayOrder) error {
 		ChannelColor: chColor,
 		Payurl:       template.URL(o.Payurl),
 	}
-	d.QRDataURL = qrDataURL(o.Qrcode)
+	d.QRDataURL = qrImageURL(o.Channel, o.Qrcode)
 	var buf bytes.Buffer
 	if err := cashierTmpl.Execute(&buf, d); err != nil {
 		return err
@@ -219,6 +220,17 @@ func renderCashier(c *fun.RouteCtx, o db.PayOrder) error {
 	c.RequestCtx.Response.Header.Set("Content-Type", "text/html; charset=utf-8")
 	c.RequestCtx.SetBody(buf.Bytes())
 	return nil
+}
+
+// qrImageURL 支付宝优先使用支付宝官方 mobilecodec 图片；微信等仍本地生成。
+func qrImageURL(channel, qr string) template.URL {
+	if channel == "alipay" && strings.HasPrefix(qr, "https://qr.alipay.com/") {
+		code := strings.TrimPrefix(qr, "https://qr.alipay.com/")
+		if code != "" {
+			return template.URL("https://mobilecodec.alipay.com/show.htm?code=" + url.QueryEscape(code) + "&picSize=256")
+		}
+	}
+	return qrDataURL(qr)
 }
 
 func qrDataURL(qr string) template.URL {
@@ -300,7 +312,7 @@ func PayCashierQRHandler(st *store.Store, up *payx.Client) fun.RouteHandler {
 				qr = ""
 			}
 		}
-		img := qrDataURL(qr)
+		img := qrImageURL(o.Channel, qr)
 		if qr == "" || img == "" {
 			return epayJSON(c, map[string]any{"code": 0, "msg": "二维码已过期，刷新失败"})
 		}

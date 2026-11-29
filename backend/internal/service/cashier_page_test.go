@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"html/template"
 	"strings"
 	"testing"
 )
@@ -25,6 +26,14 @@ func TestCashierTemplateRendersQRRefresh(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("cashier template missing %q", want)
 		}
+	}
+}
+
+func TestQRImageURLUsesAlipayOfficialImage(t *testing.T) {
+	got := qrImageURL("alipay", "https://qr.alipay.com/upx0test")
+	want := template.URL("https://mobilecodec.alipay.com/show.htm?code=upx0test&picSize=256")
+	if got != want {
+		t.Fatalf("official qr image = %q, want %q", got, want)
 	}
 }
 

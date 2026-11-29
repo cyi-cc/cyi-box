@@ -29,6 +29,15 @@ function stopQRRefresh() {
   if (qrTimer) { clearInterval(qrTimer); qrTimer = null }
 }
 
+
+async function qrImageFor(channel: string, qr: string, width: number): Promise<string> {
+  if (channel === 'alipay' && qr.startsWith('https://qr.alipay.com/')) {
+    const code = qr.slice('https://qr.alipay.com/'.length)
+    if (code) return 'https://mobilecodec.alipay.com/show.htm?code=' + encodeURIComponent(code) + '&picSize=256'
+  }
+  return QRCode.toDataURL(qr, { width, margin: 1 })
+}
+
 async function refreshQR() {
   if (!info.value || info.value.status !== 0 || info.value.channel !== 'alipay') return
   try {
@@ -36,7 +45,7 @@ async function refreshQR() {
     const d = await resp.json()
     if (d.code === 1 && d.qrcode) {
       info.value.qrcode = d.qrcode
-      qrDataUrl.value = await QRCode.toDataURL(d.qrcode, { width: 240, margin: 1 })
+      qrDataUrl.value = await qrImageFor(info.value?.channel || 'alipay', d.qrcode, 240)
     }
   } catch {
     // 刷新失败保留旧码，下一次定时再试
@@ -96,7 +105,7 @@ async function load() {
   if (r.status !== 0 || !r.data) { notFound.value = true; return }
   info.value = r.data
   if (r.data.qrcode) {
-    qrDataUrl.value = await QRCode.toDataURL(r.data.qrcode, { width: 240, margin: 1 })
+    qrDataUrl.value = await qrImageFor(r.data.channel || 'alipay', r.data.qrcode, 240)
   }
   startQRRefresh()
   // SSE 推送订单状态（终态自动关闭流）；断流重连，流不可用时降级轮询

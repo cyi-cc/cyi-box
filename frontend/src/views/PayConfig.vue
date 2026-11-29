@@ -97,6 +97,15 @@ async function saveCfg() {
 onMounted(() => { void loadCred(); void loadStatus() })
 onActivated(() => { void loadStatus() })
 
+
+async function qrImageFor(channel: string, qr: string, width: number): Promise<string> {
+  if (channel === 'alipay' && qr.startsWith('https://qr.alipay.com/')) {
+    const code = qr.slice('https://qr.alipay.com/'.length)
+    if (code) return 'https://mobilecodec.alipay.com/show.htm?code=' + encodeURIComponent(code) + '&picSize=256'
+  }
+  return QRCode.toDataURL(qr, { width, margin: 1 })
+}
+
 // ---- 测试支付（弹窗收银台 + SSE 状态推送） ----
 const testFen = ref<number>(1)
 const testing = ref(false)
@@ -115,7 +124,7 @@ async function testPay() {
       payOrder.value = { tradeNo: r.data.tradeNo, money: r.data.money, status: 0, channel: r.data.channel || 'wxpay' }
       payCards.value = ''
       if (r.data.qrcode) {
-        payQrImg.value = await QRCode.toDataURL(r.data.qrcode, { width: 220, margin: 1 })
+        payQrImg.value = await qrImageFor(r.data.channel || 'alipay', r.data.qrcode, 220)
       } else {
         payQrImg.value = ''
       }
@@ -146,7 +155,7 @@ async function refreshPayQR(tradeNo: string) {
     const resp = await fetch('/api/cashier-qrcode?trade_no=' + encodeURIComponent(tradeNo))
     const d = await resp.json()
     if (d.code === 1 && d.qrcode) {
-      payQrImg.value = await QRCode.toDataURL(d.qrcode, { width: 220, margin: 1 })
+      payQrImg.value = await qrImageFor(payOrder.value?.channel || 'alipay', d.qrcode, 220)
     }
   } catch {
     // 刷新失败保留旧码，下一次定时再试
