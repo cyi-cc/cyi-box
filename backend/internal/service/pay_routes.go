@@ -12,14 +12,14 @@ import (
 	"github.com/cyi-cc/cyi-box/backend/internal/store"
 )
 
-// paySubmitHandler GET/POST /submit.php：验签建单后 302 到收银台页（PRG，刷新安全）。
+// paySubmitHandler GET/POST /submit.php：验签建单后 302 到支付收银台（PRG，刷新安全）。
 func PaySubmitHandler(st *store.Store, up *payx.Client) fun.RouteHandler {
 	return func(c *fun.RouteCtx) error {
 		order, err := epayCreateOrder(c, st, up)
 		if err != nil {
 			return epayFail(c, err)
 		}
-		c.RequestCtx.Redirect("/cashier.php?trade_no="+order.TradeNo, 302)
+		c.RequestCtx.Redirect(orderJumpURL(c, order), 302)
 		return nil
 	}
 }
@@ -43,7 +43,7 @@ func PayMapiHandler(st *store.Store, up *payx.Client) fun.RouteHandler {
 		if strings.TrimSpace(c.Param("rawurl")) == "1" && order.Qrcode != "" {
 			resp["qrcode"] = order.Qrcode
 		} else {
-			resp["payurl"] = requestBase(c.RequestCtx) + "/cashier.php?trade_no=" + order.TradeNo
+			resp["payurl"] = orderJumpURL(c, order)
 		}
 		return epayJSON(c, resp)
 	}
@@ -166,6 +166,15 @@ func epayCreateOrder(c *fun.RouteCtx, st *store.Store, up *payx.Client) (epayOrd
 	out.TradeNo, out.OutTradeNo, out.Channel = order.TradeNo, order.OutTradeNo, order.Channel
 	out.Subject, out.Money, out.Payurl, out.Qrcode = order.Subject, order.Money, order.Payurl, order.Qrcode
 	return out, nil
+}
+
+// orderJumpURL 易支付 payurl：优先上游官方收银台。上游页由支付宝/catfk 自己渲染并续码，
+// 不经过本服务器代理抓码，扫码链路最快也最稳定；异常空值才回退本地收银台。
+func orderJumpURL(c *fun.RouteCtx, order epayOrderResult) string {
+	if order.Payurl != "" {
+		return order.Payurl
+	}
+	return requestBase(c.RequestCtx) + "/cashier.php?trade_no=" + order.TradeNo
 }
 
 func firstNonEmpty(v, fallback string) string {
