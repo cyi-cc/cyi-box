@@ -355,7 +355,7 @@ func proxyUserPass(st *store.Store, cfg *config.Config) (string, string) {
 		return "", ""
 	}
 	pass, _ := vault.Decrypt(cfg.VaultKey, strSetting(st, keyUpProxyPass))
-	return base + "-region-US-sid-" + sid + "-t-120", pass
+	return base + "-region-JP-sid-" + sid + "-t-120", pass
 }
 
 // SaveUpstreamProxy 保存上游代理；host 留空表示直连。用户名填基础账号，系统自动绑定固定 sid。
@@ -392,7 +392,7 @@ func (s *PaySvc) SaveUpstreamProxy(d dto.PayUpstreamProxyDto) (dto.PayUpstreamSt
 		}
 		sid = hex.EncodeToString(buf)
 	}
-	fullUser := base + "-region-US-sid-" + sid + "-t-120"
+	fullUser := base + "-region-JP-sid-" + sid + "-t-120"
 	if err := s.Up.SetProxy(host, port, fullUser, pass); err != nil {
 		return dto.PayUpstreamStatusView{}, fun.Error(4001, err.Error())
 	}

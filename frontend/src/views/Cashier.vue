@@ -52,6 +52,11 @@ async function refreshQR() {
   }
 }
 
+async function cashQrError() {
+  if (!info.value?.qrcode) return
+  qrDataUrl.value = await QRCode.toDataURL(info.value.qrcode, { width: 240, margin: 1 })
+}
+
 function startQRRefresh() {
   stopQRRefresh()
   if (!info.value || info.value.status !== 0 || info.value.channel !== 'alipay') return
@@ -155,7 +160,7 @@ function fen2yuan(fen: number): string { return (fen / 100).toFixed(2) }
 
         <div v-if="info!.status === 0" class="cash-qr-area">
           <div class="cash-qr-frame">
-            <img v-if="qrDataUrl" :src="qrDataUrl" class="cash-qr" :alt="chMeta.name + '扫码'" />
+            <img v-if="qrDataUrl" :src="qrDataUrl" class="cash-qr" :alt="chMeta.name + '扫码'" @error="cashQrError" />
             <div v-else class="cash-qr-empty">二维码生成中…</div>
             <div class="cash-qr-corner tl" /><div class="cash-qr-corner tr" />
             <div class="cash-qr-corner bl" /><div class="cash-qr-corner br" />

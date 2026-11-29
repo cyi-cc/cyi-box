@@ -316,7 +316,7 @@ func PayCashierQRHandler(st *store.Store, up *payx.Client) fun.RouteHandler {
 		if qr == "" || img == "" {
 			return epayJSON(c, map[string]any{"code": 0, "msg": "二维码已过期，刷新失败"})
 		}
-		return epayJSON(c, map[string]any{"code": 1, "qrcode": qr, "qr_image": string(img), "channel": o.Channel, "expires_in": remaining})
+		return epayJSON(c, map[string]any{"code": 1, "qrcode": qr, "qr_image": string(img), "qr_fallback": string(qrDataURL(qr)), "channel": o.Channel, "expires_in": remaining})
 	}
 }
 

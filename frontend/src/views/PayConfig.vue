@@ -136,6 +136,7 @@ const testing = ref(false)
 const payModal = ref(false)
 const payOrder = ref<{ tradeNo: string; money: number; status: number; channel: string } | null>(null)
 const payQrImg = ref('')
+const payQrContent = ref('')
 const payCards = ref('')
 let payAbort: AbortController | null = null
 
@@ -148,6 +149,7 @@ async function testPay() {
       payOrder.value = { tradeNo: r.data.tradeNo, money: r.data.money, status: 0, channel: r.data.channel || 'wxpay' }
       payCards.value = ''
       if (r.data.qrcode) {
+        payQrContent.value = r.data.qrcode
         payQrImg.value = await qrImageFor(r.data.channel || 'alipay', r.data.qrcode, 220)
       } else {
         payQrImg.value = ''
@@ -179,11 +181,17 @@ async function refreshPayQR(tradeNo: string) {
     const resp = await fetch('/api/cashier-qrcode?trade_no=' + encodeURIComponent(tradeNo))
     const d = await resp.json()
     if (d.code === 1 && d.qrcode) {
+      payQrContent.value = d.qrcode
       payQrImg.value = await qrImageFor(payOrder.value?.channel || 'alipay', d.qrcode, 220)
     }
   } catch {
     // 刷新失败保留旧码，下一次定时再试
   }
+}
+
+async function payQrError() {
+  if (!payQrContent.value) return
+  payQrImg.value = await QRCode.toDataURL(payQrContent.value, { width: 220, margin: 1 })
 }
 
 function startQRRefresh(tradeNo: string) {
@@ -366,7 +374,7 @@ function fen2yuan(fen: number): string { return (fen / 100).toFixed(2) }
         <div class="cm-no mono">{{ payOrder.tradeNo }}</div>
 
         <div v-if="payOrder.status === 0" class="cm-body">
-          <img v-if="payQrImg" :src="payQrImg" class="cm-qr" alt="扫码支付" />
+          <img v-if="payQrImg" :src="payQrImg" class="cm-qr" alt="扫码支付" @error="payQrError" />
           <div class="cm-tip">请使用 <b>{{ payOrder.channel === 'wxpay' ? '微信' : '支付宝' }}</b> 扫码支付</div>
           <a v-if="payOrder.channel === 'alipay' && payOrder.payurl" class="cm-official" :href="payOrder.payurl" target="_blank" rel="noopener">扫不了？打开支付宝官方收银台</a>
         </div>
