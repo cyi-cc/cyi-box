@@ -3,4 +3,5 @@ export default interface payUpstreamProxyDto {
   port:string
   username:string
   password:string
+  userSuffix?:string | null
 }

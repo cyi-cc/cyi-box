@@ -488,6 +488,9 @@ type PayUpstreamProxyDto struct {
 	Port     string
 	Username string
 	Password string
+	// UserSuffix 用户名后缀模板：nil 沿用现有配置；空串=用户名原样使用；
+	// 否则追加到用户名末尾，{sid} 占位符替换为自动会话 ID
+	UserSuffix *string
 }
 
 type PayUpstreamStatusView struct {
@@ -511,6 +514,7 @@ type PayUpstreamStatusView struct {
 	ProxyPort    string
 	ProxyUser    string
 	ProxySid     string
+	ProxySuffix  string
 	ProxyOn      int64
 }
 

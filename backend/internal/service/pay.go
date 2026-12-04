@@ -59,6 +59,7 @@ const (
 	keyUpProxyUser = "up_proxy_user"
 	keyUpProxyPass = "up_proxy_password" // AES 加密存储
 	keyUpProxySid  = "up_proxy_sid"
+	keyUpProxySfx  = "up_proxy_suffix"
 )
 
 // ---- 易支付签名与金额工具 ----
@@ -265,6 +266,7 @@ func (s *PaySvc) UpstreamStatus() (dto.PayUpstreamStatusView, error) {
 		ProxyPort:   strSetting(s.Store, keyUpProxyPort),
 		ProxyUser:   strSetting(s.Store, keyUpProxyUser),
 		ProxySid:    strSetting(s.Store, keyUpProxySid),
+		ProxySuffix: proxyUserSuffix(s.Store),
 	}
 	if v.ProxyHost != "" {
 		v.ProxyOn = 1
@@ -345,23 +347,43 @@ func applyUpstreamProxy(st *store.Store, up *payx.Client, cfg *config.Config) {
 	}
 }
 
+// defaultProxyUserSuffix 代理用户名默认后缀模板；{sid} 替换为自动会话 ID。
+// 老配置没有 up_proxy_suffix 键时回退该默认值，保持原有粘性出口行为。
+const defaultProxyUserSuffix = "-region-JP-sid-{sid}-t-120"
+
+// proxyUserSuffix 读取后缀模板：键缺失（老配置）或读取失败时回退默认模板；
+// 键存在但值为空串表示用户名原样使用（适配用户名自带参数的代理商）。
+func proxyUserSuffix(st *store.Store) string {
+	v, err := st.Q().GetSetting(context.Background(), keyUpProxySfx)
+	if err != nil {
+		return defaultProxyUserSuffix
+	}
+	return v
+}
+
+func buildProxyUsername(base, sid, suffix string) string {
+	return base + strings.ReplaceAll(suffix, "{sid}", sid)
+}
+
 func proxyUserPass(st *store.Store, cfg *config.Config) (string, string) {
 	base := strSetting(st, keyUpProxyUser)
 	if base == "" {
 		return "", ""
 	}
+	suffix := proxyUserSuffix(st)
 	sid := strSetting(st, keyUpProxySid)
-	if sid == "" {
+	if strings.Contains(suffix, "{sid}") && sid == "" {
 		return "", ""
 	}
 	pass, _ := vault.Decrypt(cfg.VaultKey, strSetting(st, keyUpProxyPass))
-	return base + "-region-JP-sid-" + sid + "-t-120", pass
+	return buildProxyUsername(base, sid, suffix), pass
 }
 
 // SaveUpstreamProxy 保存上游代理；host 留空表示直连。用户名填基础账号，系统自动绑定固定 sid。
 func (s *PaySvc) SaveUpstreamProxy(d dto.PayUpstreamProxyDto) (dto.PayUpstreamStatusView, error) {
 	host := strings.TrimSpace(d.Host)
 	if host == "" {
+		// up_proxy_suffix 是用户偏好而非连接凭据，直连时保留，重新配置沿用
 		for _, k := range []string{keyUpProxyHost, keyUpProxyPort, keyUpProxyUser, keyUpProxyPass, keyUpProxySid} {
 			_ = s.Store.SetSetting(k, "")
 		}
@@ -392,7 +414,11 @@ func (s *PaySvc) SaveUpstreamProxy(d dto.PayUpstreamProxyDto) (dto.PayUpstreamSt
 		}
 		sid = hex.EncodeToString(buf)
 	}
-	fullUser := base + "-region-JP-sid-" + sid + "-t-120"
+	suffix := proxyUserSuffix(s.Store)
+	if d.UserSuffix != nil {
+		suffix = strings.TrimSpace(*d.UserSuffix)
+	}
+	fullUser := buildProxyUsername(base, sid, suffix)
 	if err := s.Up.SetProxy(host, port, fullUser, pass); err != nil {
 		return dto.PayUpstreamStatusView{}, fun.Error(4001, err.Error())
 	}
@@ -402,7 +428,7 @@ func (s *PaySvc) SaveUpstreamProxy(d dto.PayUpstreamProxyDto) (dto.PayUpstreamSt
 	}
 	for k, v := range map[string]string{
 		keyUpProxyHost: host, keyUpProxyPort: port, keyUpProxyUser: base,
-		keyUpProxyPass: enc, keyUpProxySid: sid,
+		keyUpProxyPass: enc, keyUpProxySid: sid, keyUpProxySfx: suffix,
 	} {
 		if err := s.Store.SetSetting(k, v); err != nil {
 			return dto.PayUpstreamStatusView{}, fun.Error(5000, "保存代理配置失败")

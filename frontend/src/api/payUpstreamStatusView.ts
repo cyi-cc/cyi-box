@@ -19,5 +19,6 @@ export default interface payUpstreamStatusView {
   proxyPort:string
   proxyUser:string
   proxySid:string
+  proxySuffix:string
   proxyOn:number
 }

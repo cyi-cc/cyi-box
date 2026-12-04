@@ -61,7 +61,7 @@ async function copyCred(v: string) {
 
 // ---- 上游账号 + 状态 ----
 const upstream = ref({ account: '', password: '' })
-const proxy = ref({ host: '', port: '', username: '', password: '' })
+const proxy = ref({ host: '', port: '', username: '', password: '', suffix: '' })
 const proxySaving = ref(false)
 const saving = ref(false)
 const upStatus = ref<payUpstreamStatusView | null>(null)
@@ -74,6 +74,7 @@ async function loadStatus() {
     proxy.value.host = r.data.proxyHost || ''
     proxy.value.port = r.data.proxyPort || ''
     proxy.value.username = r.data.proxyUser || ''
+    proxy.value.suffix = r.data.proxySuffix || ''
     // 自检进行中时轮询一次
     if (r.data.ensuring === 1) setTimeout(loadStatus, 3000)
   }
@@ -104,7 +105,8 @@ async function saveProxy() {
   try {
     const r = await client.paySvc.saveUpstreamProxy({
       host: proxy.value.host.trim(), port: proxy.value.port.trim(),
-      username: proxy.value.username.trim(), password: proxy.value.password
+      username: proxy.value.username.trim(), password: proxy.value.password,
+      userSuffix: proxy.value.suffix.trim()
     })
     if (r.status === 0 && r.data) {
       upStatus.value = r.data
@@ -312,10 +314,11 @@ function fen2yuan(fen: number): string { return (fen / 100).toFixed(2) }
           <div class="proxy-grid">
             <n-input v-model:value="proxy.host" placeholder="地址 host，留空直连" />
             <n-input v-model:value="proxy.port" placeholder="端口" />
-            <n-input v-model:value="proxy.username" placeholder="基础用户名，如 uhnp1264551" />
+            <n-input v-model:value="proxy.username" placeholder="代理用户名" />
             <n-input v-model:value="proxy.password" type="password" show-password-on="click" placeholder="密码，已保存可留空" />
+            <n-input v-model:value="proxy.suffix" placeholder="用户名后缀模板，留空=用户名原样使用" style="grid-column:1/-1" />
           </div>
-          <div class="hint-line" style="margin:6px 0">自动绑定 region-US + 固定 sid + t-120；仅上游 catfk 请求走代理，其他请求直连。</div>
+          <div class="hint-line" style="margin:6px 0">后缀追加在用户名末尾，{sid} 会替换为自动会话 ID（粘性 IP）；仅上游 catfk 请求走代理，其他请求直连。</div>
           <n-button size="small" :loading="proxySaving" @click="saveProxy">保存代理</n-button>
         </div>
 
